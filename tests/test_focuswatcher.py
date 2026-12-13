@@ -93,6 +93,7 @@ class FocusWatcherTests(unittest.TestCase):
             self.assertEqual(cfg.voice_rate, "+25%")
             self.assertTrue(cfg.auto_check_updates)
             self.assertTrue(cfg.auto_install_updates)
+            self.assertTrue(cfg.show_checking_yellow)
             self.assertEqual(cfg.countdown_seconds, 10)
             self.assertEqual(cfg.eye_size, 72)
             self.assertEqual(cfg.eye_x, -1)
@@ -103,6 +104,7 @@ class FocusWatcherTests(unittest.TestCase):
             cfg.voice_volume = 45
             cfg.auto_check_updates = False
             cfg.auto_install_updates = False
+            cfg.show_checking_yellow = False
             cfg.debounce_seconds = 8
             cfg.countdown_seconds = 30
             cfg.eye_size = 88
@@ -116,6 +118,7 @@ class FocusWatcherTests(unittest.TestCase):
             self.assertEqual(loaded.voice_rate, "+25%")
             self.assertFalse(loaded.auto_check_updates)
             self.assertFalse(loaded.auto_install_updates)
+            self.assertFalse(loaded.show_checking_yellow)
             self.assertEqual(loaded.eye_size, 88)
             self.assertEqual(loaded.debounce_seconds, 8)
             self.assertEqual(loaded.countdown_seconds, 30)
@@ -556,11 +559,12 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.2.2")
+        self.assertEqual(APP_VERSION, "1.2.3")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.2.2")
+        self.assertEqual(versions[0], "1.2.3")
+        self.assertIn("1.2.2", versions)
         self.assertIn("1.2.1", versions)
         self.assertIn("1.2.0", versions)
         self.assertIn("1.1.2", versions)
@@ -569,7 +573,7 @@ class FocusWatcherTests(unittest.TestCase):
         self.assertIn("1.0.1", versions)
         self.assertIn("1.0.0", versions)
         md = format_changelog_markdown()
-        self.assertIn("v1.2.2", md)
+        self.assertIn("v1.2.3", md)
         dlg = ChangelogDialog()
         dlg.close()
 
@@ -588,13 +592,36 @@ class FocusWatcherTests(unittest.TestCase):
         self.assertLess(min_during_blink, 0.4)
         self.assertGreater(eye._lid_open, 0.95)
 
-        # AI checking -> dotted loading spinner activates and rotates.
+        # Steady FOCUSED for 12s -> NO automatic idle blink anymore.
+        min_steady = 1.0
+        for _ in range(240):
+            eye.step_animation(0.05)
+            min_steady = min(min_steady, eye._lid_open)
+        self.assertGreater(min_steady, 0.98)
+
+        # Clicking the eye triggers a single blink.
+        eye.trigger_blink()
+        min_click_blink = 1.0
+        for _ in range(8):
+            eye.step_animation(0.04)
+            min_click_blink = min(min_click_blink, eye._lid_open)
+        self.assertLess(min_click_blink, 0.35)
+        self.assertGreater(eye._lid_open, 0.95)
+
+        # AI checking -> dotted loading spinner activates when show_checking_yellow=True.
         eye.set_status("CHECKING", "KI prüft...")
         angle_before = eye._spinner_angle
         for _ in range(15):
             eye.step_animation(0.05)
         self.assertGreater(eye._spinner_alpha, 0.85)
         self.assertNotEqual(eye._spinner_angle, angle_before)
+
+        # Disabling yellow phase keeps eye visually green without spinner.
+        eye.set_show_checking_yellow(False)
+        for _ in range(20):
+            eye.step_animation(0.05)
+        self.assertLess(eye._spinner_alpha, 0.05)
+        self.assertEqual(eye._effective_visual_state(), "FOCUSED")
 
         # WARNING -> red '!' pupil activates and triggers intense whole-badge twitch/glitch bursts.
         eye.set_status("WARNING", "Ablenkung!")
@@ -608,13 +635,18 @@ class FocusWatcherTests(unittest.TestCase):
         self.assertGreater(max_glitch, 0.65)
         self.assertGreaterEqual(max_jitter, 2.5)
 
-        # Back to IDLE -> lid closes slowly over ~0.75s.
+        # Back to IDLE -> blinks briefly (~0.1s) then closes slowly (~0.97s total).
         eye.set_status("IDLE", "Inaktiv")
-        for _ in range(7):
-            eye.step_animation(0.05)  # 0.35s
+        min_end_blink = 1.0
+        for _ in range(5):
+            eye.step_animation(0.04)  # 0.20s
+            min_end_blink = min(min_end_blink, eye._lid_open)
+        self.assertLess(min_end_blink, 0.35)
+        for _ in range(8):
+            eye.step_animation(0.05)  # 0.60s total
         self.assertGreater(eye._lid_open, 0.15)
         for _ in range(12):
-            eye.step_animation(0.05)  # 0.95s total
+            eye.step_animation(0.05)  # 1.20s total
         self.assertLess(eye._lid_open, 0.02)
         eye.close()
 

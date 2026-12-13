@@ -73,6 +73,7 @@ class AppConfig:
     eye_size: int = 72
     eye_x: int = -1
     eye_y: int = 12
+    show_checking_yellow: bool = True
     last_goal: str = ""
     auto_check_updates: bool = True
     auto_install_updates: bool = True
@@ -137,6 +138,7 @@ class AppConfig:
             eye_size=max(44, min(128, int(raw.get("eye_size", defaults.eye_size)))),
             eye_x=eye_x,
             eye_y=eye_y,
+            show_checking_yellow=bool(raw.get("show_checking_yellow", defaults.show_checking_yellow)),
             last_goal=str(raw.get("last_goal", defaults.last_goal)),
             auto_check_updates=bool(raw.get("auto_check_updates", defaults.auto_check_updates)),
             auto_install_updates=bool(raw.get("auto_install_updates", defaults.auto_install_updates)),

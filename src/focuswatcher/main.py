@@ -49,7 +49,9 @@ def _run_smoke_test() -> int:
     cfg = AppConfig()
     tts = TTSEngine()
     monitor = FocusMonitor(cfg, tts_engine=tts)
-    eye = EyeOverlayWindow(cfg.eye_size, cfg.eye_x, cfg.eye_y)
+    eye = EyeOverlayWindow(
+        cfg.eye_size, cfg.eye_x, cfg.eye_y, show_checking_yellow=cfg.show_checking_yellow
+    )
     countdown = CountdownOverlay()
     window = MainWindow(cfg, monitor, eye, countdown, show_eye=False, check_updates_on_start=False)
     window.close()
@@ -69,7 +71,9 @@ def _render_preview(out_dir: str) -> int:
     cfg = AppConfig(api_key="demo-key", last_goal="Mathe lernen", eye_size=72)
     tts = TTSEngine()
     monitor = FocusMonitor(cfg, tts_engine=tts)
-    eye = EyeOverlayWindow(cfg.eye_size, cfg.eye_x, cfg.eye_y)
+    eye = EyeOverlayWindow(
+        cfg.eye_size, cfg.eye_x, cfg.eye_y, show_checking_yellow=cfg.show_checking_yellow
+    )
     countdown = CountdownOverlay()
     window = MainWindow(cfg, monitor, eye, countdown, show_eye=False, check_updates_on_start=False)
 
@@ -198,7 +202,12 @@ def main(argv: list[str] | None = None) -> int:
     config = AppConfig.load()
     tts = TTSEngine()
     monitor = FocusMonitor(config, tts_engine=tts)
-    eye_overlay = EyeOverlayWindow(config.eye_size, config.eye_x, config.eye_y)
+    eye_overlay = EyeOverlayWindow(
+        config.eye_size,
+        config.eye_x,
+        config.eye_y,
+        show_checking_yellow=config.show_checking_yellow,
+    )
     countdown_overlay = CountdownOverlay()
     window = MainWindow(config, monitor, eye_overlay, countdown_overlay, show_eye=True, check_updates_on_start=True)
     window.show()

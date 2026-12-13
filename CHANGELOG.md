@@ -2,6 +2,10 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.2.3 (2026-12-13) – Gezieltes Blinzeln & optionale gelbe Prüf-Phase
+- Zwischendurch-Blinzeln entfernt: Das Auge blinzelt jetzt nur noch beim Start, beim Beenden (vor dem langsamen Schließen) und wenn man direkt darauf klickt.
+- Neue Einstellung unter Grünes Auge Overlay: „Gelbe Prüf-Phase am Auge anzeigen“ – deaktiviert bleibt das Auge durchgehend ruhig grün, während die KI trotzdem normal im Hintergrund prüft.
+
 ## v1.2.2 (2026-12-13) – Ganzes Auge zuckt & glitcht intensiver
 - Bei Ablenkungen (Rot) zuckt jetzt das komplette Auge inklusive Außenring und Countdown-Kreis mit deutlichem RGB-Split und horizontalen Glitch-Slices.
 

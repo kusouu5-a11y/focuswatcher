@@ -17,6 +17,15 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.2.3",
+        date="2026-12-13",
+        title="Gezieltes Blinzeln & optionale gelbe Prüf-Phase",
+        changes=(
+            "Zwischendurch-Blinzeln entfernt: Das Auge blinzelt jetzt nur noch beim Start, beim Beenden (vor dem langsamen Schließen) und wenn man direkt darauf klickt.",
+            "Neue Einstellung unter Grünes Auge Overlay: „Gelbe Prüf-Phase am Auge anzeigen“ – deaktiviert bleibt das Auge durchgehend ruhig grün, während die KI trotzdem normal im Hintergrund prüft.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.2.2",
         date="2026-12-13",
         title="Ganzes Auge zuckt & glitcht intensiver",

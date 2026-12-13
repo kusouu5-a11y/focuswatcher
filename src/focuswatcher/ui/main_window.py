@@ -606,6 +606,11 @@ class MainWindow(QMainWindow):
         reset_eye_btn = QPushButton("Nach oben Mitte zurücksetzen")
         reset_eye_btn.clicked.connect(self.eye_overlay.reset_top_center)
         eye_grid.addWidget(reset_eye_btn, 0, 3)
+
+        self._show_yellow_check = QCheckBox("Gelbe Prüf-Phase am Auge anzeigen (aus = bleibt grün)")
+        self._show_yellow_check.setChecked(self.config.show_checking_yellow)
+        self._show_yellow_check.toggled.connect(self.eye_overlay.set_show_checking_yellow)
+        eye_grid.addWidget(self._show_yellow_check, 1, 0, 1, 4)
         layout.addLayout(eye_grid)
 
         layout.addWidget(self._make_hairline())
@@ -782,6 +787,7 @@ class MainWindow(QMainWindow):
             eye_size=self._eye_size_slider.value(),
             eye_x=-1 if self.eye_overlay.is_auto_centered else self.eye_overlay.x(),
             eye_y=self.eye_overlay.y(),
+            show_checking_yellow=self._show_yellow_check.isChecked(),
             last_goal=self._goal_input.text().strip(),
             auto_check_updates=self._auto_update_check.isChecked(),
             auto_install_updates=self._auto_install_check.isChecked(),
@@ -794,6 +800,7 @@ class MainWindow(QMainWindow):
         self.config.save()
         self.monitor.update_config(self.config)
         self.eye_overlay.set_eye_size(self.config.eye_size)
+        self.eye_overlay.set_show_checking_yellow(self.config.show_checking_yellow)
         self._refresh_api_banner()
         self._on_log_entry("ok", "Einstellungen gespeichert.")
         QMessageBox.information(self, APP_NAME, "Einstellungen wurden gespeichert.")
@@ -972,8 +979,9 @@ class MainWindow(QMainWindow):
         )
         self._state_detail_lbl.setText(detail)
         self.eye_overlay.set_status(state, detail)
-        if state in self._tray_icons:
-            self._tray.setIcon(self._tray_icons[state])
+        tray_state = "FOCUSED" if (state in ("DEBOUNCING", "CHECKING") and not self.config.show_checking_yellow) else state
+        if tray_state in self._tray_icons:
+            self._tray.setIcon(self._tray_icons[tray_state])
 
         if state == "IDLE":
             self._start_btn.setText("Fokus starten")
