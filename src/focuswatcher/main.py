@@ -125,6 +125,33 @@ def _render_preview(out_dir: str) -> int:
         painter.end()
     eye_sheet.save(str(target_dir / "eye_states.png"))
 
+    anim_sheet = QPixmap(560, 112)
+    anim_sheet.fill(QColor(BG_CANVAS))
+    anim_painter = QPainter(anim_sheet)
+    try:
+        frames = [
+            ("IDLE", 0.0, 0.0, 0.0, 0.0),
+            ("FOCUSED", 0.45, 0.0, 0.0, 0.0),
+            ("FOCUSED", 0.14, 0.0, 0.0, 0.0),
+            ("FOCUSED", 1.0, 0.0, 0.0, 0.0),
+            ("CHECKING", 1.0, 1.0, 0.8, 0.0),
+            ("WARNING", 1.0, 0.0, 0.0, 0.70),
+        ]
+        for idx, (st, lid, sp_alpha, sp_angle, ratio) in enumerate(frames):
+            paint_eye_badge(
+                anim_painter,
+                QRectF(18 + idx * 88, 20, 72, 72),
+                state=st,
+                pulse=0.65,
+                countdown_ratio=ratio,
+                lid_open=lid,
+                spinner_alpha=sp_alpha,
+                spinner_angle=sp_angle,
+            )
+    finally:
+        anim_painter.end()
+    anim_sheet.save(str(target_dir / "eye_animations.png"))
+
     monitor.shutdown()
     eye.close()
     countdown.close()

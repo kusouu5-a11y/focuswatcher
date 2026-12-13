@@ -2,6 +2,11 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.2.0 (2026-12-13) – Lebendige 60fps Augen-Animationen
+- Beim Starten einer Fokus-Session öffnet sich das Auge langsam aus dem Ruhezustand und blinzelt einmal kurz.
+- Während die KI nachdenkt (Tab-Prüfung, Puffer oder Screenshot-Beweis), verwandelt sich die Pupille in einen rotierenden Punkte-Ladekreis.
+- Beim Pausieren oder Beenden schließt sich das Auge weich ins graue Ruhelid; im aktiven Fokus blinzelt es gelegentlich natürlich.
+
 ## v1.1.2 (2026-12-13) – Graues Auge im Ruhezustand
 - Auge oben in der Mitte sowie das System-Tray-Icon werden im inaktiven Zustand (`IDLE`/Pausiert) grau dargestellt und leuchten erst bei gestarteter Fokus-Session grün.
 

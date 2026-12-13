@@ -723,9 +723,9 @@ class MainWindow(QMainWindow):
         self.monitor.warning_started.connect(self._on_warning_started)
         self.monitor.warning_tick.connect(self._on_warning_tick)
         self.monitor.warning_ended.connect(self._on_warning_ended)
-        self.monitor.proof_checking_started.connect(self.countdown_overlay.set_proof_checking)
-        self.monitor.proof_rejected.connect(self.countdown_overlay.set_proof_rejected)
-        self.monitor.proof_error.connect(self.countdown_overlay.set_proof_error)
+        self.monitor.proof_checking_started.connect(self._on_proof_checking_started)
+        self.monitor.proof_rejected.connect(self._on_proof_rejected)
+        self.monitor.proof_error.connect(self._on_proof_error)
         self.monitor.stats_updated.connect(self._on_stats_updated)
         self.monitor.log_entry.connect(self._on_log_entry)
         self.monitor.error_occurred.connect(self._on_error_occurred)
@@ -1009,6 +1009,20 @@ class MainWindow(QMainWindow):
             top_offset=top_offset,
             proof_allowed=proof_allowed,
         )
+
+    def _on_proof_checking_started(self) -> None:
+        self.countdown_overlay.set_proof_checking()
+        self.eye_overlay.set_status("CHECKING", "KI prüft Screenshot-Beweis...")
+
+    def _on_proof_rejected(self, reason: str) -> None:
+        self.countdown_overlay.set_proof_rejected(reason)
+        if self.monitor.state == "WARNING":
+            self.eye_overlay.set_status("WARNING", reason)
+
+    def _on_proof_error(self, error_msg: str) -> None:
+        self.countdown_overlay.set_proof_error(error_msg)
+        if self.monitor.state == "WARNING":
+            self.eye_overlay.set_status("WARNING", error_msg)
 
     def _on_proof_requested(self) -> None:
         target = self.monitor.warning_target

@@ -17,6 +17,16 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.2.0",
+        date="2026-12-13",
+        title="Lebendige 60fps Augen-Animationen",
+        changes=(
+            "Beim Starten einer Fokus-Session öffnet sich das Auge langsam aus dem Ruhezustand und blinzelt einmal kurz.",
+            "Während die KI nachdenkt (Tab-Prüfung, Puffer oder Screenshot-Beweis), verwandelt sich die Pupille in einen rotierenden Punkte-Ladekreis.",
+            "Beim Pausieren oder Beenden schließt sich das Auge weich ins graue Ruhelid; im aktiven Fokus blinzelt es gelegentlich natürlich.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.1.2",
         date="2026-12-13",
         title="Graues Auge im Ruhezustand",

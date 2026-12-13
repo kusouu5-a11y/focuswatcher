@@ -1,19 +1,37 @@
-"""Permanent top-center green eye floating overlay widget."""
+"""Permanent top-center animated green eye floating overlay widget."""
 
 from __future__ import annotations
 
 import math
+import time
 from typing import Optional
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QGuiApplication, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QMouseEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import QMenu, QWidget
 
-from focuswatcher.ui.resources import paint_eye_badge
+from focuswatcher.ui.resources import EYE_STATE_COLORS, paint_eye_badge
+
+
+def _lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * max(0.0, min(1.0, t))
+
+
+def _lerp_color(cur: QColor, target: QColor, t: float) -> QColor:
+    return QColor(
+        int(round(_lerp(cur.red(), target.red(), t))),
+        int(round(_lerp(cur.green(), target.green(), t))),
+        int(round(_lerp(cur.blue(), target.blue(), t))),
+    )
+
+
+def _ease_out_cubic(x: float) -> float:
+    clamped = max(0.0, min(1.0, x))
+    return 1.0 - (1.0 - clamped) ** 3
 
 
 class EyeOverlayWindow(QWidget):
-    """Frameless, non-focus-stealing green eye permanently anchored top-center."""
+    """Frameless, non-focus-stealing animated eye permanently anchored top-center."""
 
     open_requested = Signal()
     pause_toggled = Signal()
@@ -46,6 +64,17 @@ class EyeOverlayWindow(QWidget):
         self._state = "IDLE"
         self._countdown_ratio = 0.0
         self._phase = 0.0
+
+        # Smooth 60fps animation state.
+        self._lid_open = 0.0
+        self._current_color = QColor(EYE_STATE_COLORS["IDLE"])
+        self._spinner_alpha = 0.0
+        self._spinner_angle = 0.0
+        self._wake_elapsed: Optional[float] = None
+        self._blink_elapsed: Optional[float] = None
+        self._next_blink_in = 8.5
+        self._last_tick = time.monotonic()
+
         self._drag_offset: Optional[QPoint] = None
         self._press_pos: Optional[QPoint] = None
         self._moved = False
@@ -55,7 +84,7 @@ class EyeOverlayWindow(QWidget):
         self.set_clamped_position(initial_x, y)
 
         self._anim_timer = QTimer(self)
-        self._anim_timer.setInterval(50)
+        self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._advance_animation)
         self._anim_timer.start()
 
@@ -104,10 +133,23 @@ class EyeOverlayWindow(QWidget):
         self.position_changed.emit(-1, self.DEFAULT_Y)
 
     def set_status(self, state: str, detail: str = "") -> None:
-        """Update visual state and tooltip without stealing window focus."""
+        """Update visual state and trigger opening/blink/loader animations."""
+        prev_state = self._state
         self._state = state
         if state != "WARNING":
             self._countdown_ratio = 0.0
+
+        was_inactive = prev_state in ("IDLE", "PAUSED")
+        is_active = state not in ("IDLE", "PAUSED")
+        if was_inactive and is_active:
+            # Slow open + celebratory blink when FocusWatcher wakes up.
+            self._wake_elapsed = 0.0
+            self._blink_elapsed = None
+            self._next_blink_in = 8.5
+        elif not is_active:
+            self._wake_elapsed = None
+            self._blink_elapsed = None
+
         tip = f"FocusWatcher ({state})"
         if detail:
             tip = f"{tip}: {detail}"
@@ -119,9 +161,65 @@ class EyeOverlayWindow(QWidget):
         self._countdown_ratio = (remaining / total) if total > 0 else 0.0
         self.update()
 
+    def step_animation(self, dt: float) -> None:
+        """Advance animation timelines by dt seconds (also used in deterministic tests)."""
+        dt = max(0.001, min(0.1, dt))
+        pulse_speed = 4.2 if self._state == "WARNING" else 1.8
+        self._phase = (self._phase + pulse_speed * dt) % (2.0 * math.pi)
+
+        target_color = EYE_STATE_COLORS.get(self._state, EYE_STATE_COLORS["FOCUSED"])
+        self._current_color = _lerp_color(self._current_color, target_color, min(1.0, dt * 8.0))
+
+        # Dotted pupil spinner active while AI thinks or evaluates screenshot proof.
+        target_spinner = 1.0 if self._state in ("CHECKING", "DEBOUNCING") else 0.0
+        self._spinner_alpha = _lerp(self._spinner_alpha, target_spinner, min(1.0, dt * 8.0))
+        if self._spinner_alpha > 0.01:
+            self._spinner_angle = (self._spinner_angle + 5.2 * dt) % (2.0 * math.pi)
+
+        is_inactive = self._state in ("IDLE", "PAUSED")
+        if is_inactive:
+            self._lid_open = _lerp(self._lid_open, 0.0, min(1.0, dt * 8.0))
+            if self._lid_open < 0.01:
+                self._lid_open = 0.0
+        elif self._wake_elapsed is not None:
+            t = self._wake_elapsed + dt
+            self._wake_elapsed = t
+            if t < 0.55:
+                self._lid_open = _ease_out_cubic(t / 0.55)
+            elif t < 0.70:
+                self._lid_open = 1.0
+            elif t < 0.81:
+                p = (t - 0.70) / 0.11
+                self._lid_open = _lerp(1.0, 0.05, p)
+            elif t < 0.95:
+                p = (t - 0.81) / 0.14
+                self._lid_open = _lerp(0.05, 1.0, p)
+            else:
+                self._lid_open = 1.0
+                self._wake_elapsed = None
+        elif self._blink_elapsed is not None:
+            b = self._blink_elapsed + dt
+            self._blink_elapsed = b
+            if b < 0.10:
+                self._lid_open = _lerp(1.0, 0.06, b / 0.10)
+            elif b < 0.22:
+                self._lid_open = _lerp(0.06, 1.0, (b - 0.10) / 0.12)
+            else:
+                self._lid_open = 1.0
+                self._blink_elapsed = None
+        else:
+            self._lid_open = _lerp(self._lid_open, 1.0, min(1.0, dt * 10.0))
+            if self._state == "FOCUSED":
+                self._next_blink_in -= dt
+                if self._next_blink_in <= 0.0:
+                    self._blink_elapsed = 0.0
+                    self._next_blink_in = 8.5
+
     def _advance_animation(self) -> None:
-        speed = 0.22 if self._state == "WARNING" else 0.09
-        self._phase = (self._phase + speed) % (2.0 * math.pi)
+        now = time.monotonic()
+        dt = now - self._last_tick
+        self._last_tick = now
+        self.step_animation(dt)
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
@@ -135,6 +233,10 @@ class EyeOverlayWindow(QWidget):
                 state=self._state,
                 pulse=pulse,
                 countdown_ratio=self._countdown_ratio,
+                lid_open=self._lid_open,
+                spinner_alpha=self._spinner_alpha,
+                spinner_angle=self._spinner_angle,
+                accent_override=self._current_color,
             )
         finally:
             painter.end()

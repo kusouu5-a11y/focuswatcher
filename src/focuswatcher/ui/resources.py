@@ -1,9 +1,11 @@
-"""Shared vector eye drawing, app icons, and Windows ICO generation."""
+"""Shared vector eye drawing, smooth 60fps animation frames, app icons, and ICO generation."""
 
 from __future__ import annotations
 
+import math
 import struct
 from pathlib import Path
+from typing import Optional
 
 from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
@@ -32,20 +34,29 @@ def paint_eye_badge(
     state: str = "FOCUSED",
     pulse: float = 0.5,
     countdown_ratio: float = 0.0,
+    lid_open: Optional[float] = None,
+    spinner_alpha: float = 0.0,
+    spinner_angle: float = 0.0,
+    accent_override: Optional[QColor] = None,
 ) -> None:
-    """Paint a refined Impeccable botanical-emerald or state-colored eye badge."""
+    """Paint an animated botanical-emerald or state-colored eye badge."""
     painter.setRenderHint(QPainter.Antialiasing, True)
     cx = rect.center().x()
     cy = rect.center().y()
     size = min(rect.width(), rect.height())
     radius = size * 0.43
 
-    accent = EYE_STATE_COLORS.get(state, EYE_STATE_COLORS["FOCUSED"])
-    is_muted = state in ("PAUSED", "IDLE")
-    is_idle = state == "IDLE"
+    accent = QColor(accent_override) if accent_override is not None else QColor(
+        EYE_STATE_COLORS.get(state, EYE_STATE_COLORS["FOCUSED"])
+    )
+    is_inactive = state in ("PAUSED", "IDLE")
+    if lid_open is None:
+        lid_open = 0.0 if is_inactive else 1.0
+    lid_open = max(0.0, min(1.0, float(lid_open)))
+    spinner_alpha = max(0.0, min(1.0, float(spinner_alpha)))
 
-    # Subtle ambient halo (no harsh neon bloom).
-    halo_alpha = int((34 if is_idle else 64) + pulse * (28 if not is_muted else 8))
+    # Subtle ambient halo (scaled gently by lid openness).
+    halo_alpha = int((24 if is_inactive else 42 + 24 * lid_open) + pulse * (24 if not is_inactive else 6))
     halo_color = QColor(accent)
     halo_color.setAlpha(halo_alpha)
     halo = QRadialGradient(QPointF(cx, cy), size * 0.50)
@@ -55,11 +66,11 @@ def paint_eye_badge(
     painter.setBrush(halo)
     painter.drawEllipse(QPointF(cx, cy), size * 0.49, size * 0.49)
 
-    # Warm obsidian circular disc with crisp 1px inner-tinted hairline.
+    # Warm obsidian circular disc with crisp 1px border.
     bg_rect = QRectF(cx - radius, cy - radius, radius * 2, radius * 2)
     painter.setBrush(QColor(13, 17, 15, 240))
     border_color = QColor(accent)
-    border_color.setAlpha(165 if not is_muted else 100)
+    border_color.setAlpha(175 if not is_inactive else 110)
     painter.setPen(QPen(border_color, max(1.2, size * 0.030)))
     painter.drawEllipse(bg_rect)
 
@@ -77,11 +88,26 @@ def paint_eye_badge(
         span_angle = int(round(-360.0 * max(0.0, min(1.0, countdown_ratio)) * 16))
         painter.drawArc(bg_rect, 90 * 16, span_angle)
 
-    # Almond eye contour.
     eye_w = radius * 1.30
-    eye_h = radius * (0.40 if is_muted else 0.76)
     left = QPointF(cx - eye_w * 0.5, cy)
     right = QPointF(cx + eye_w * 0.5, cy)
+
+    if lid_open <= 0.04:
+        # Calmly sleeping / closed curved eyelid line.
+        sleep_path = QPainterPath(left)
+        sleep_path.cubicTo(
+            QPointF(cx - eye_w * 0.22, cy + radius * 0.24),
+            QPointF(cx + eye_w * 0.22, cy + radius * 0.24),
+            right,
+        )
+        lid_pen = QPen(QColor("#8C9A92"), max(1.7, size * 0.036), Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(lid_pen)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(sleep_path)
+        return
+
+    # Dynamic almond eye contour driven by lid_open (0.04..1.0).
+    eye_h = radius * (0.05 + 0.72 * lid_open)
     top_ctrl1 = QPointF(cx - eye_w * 0.22, cy - eye_h)
     top_ctrl2 = QPointF(cx + eye_w * 0.22, cy - eye_h)
     bot_ctrl1 = QPointF(cx + eye_w * 0.22, cy + eye_h)
@@ -91,46 +117,56 @@ def paint_eye_badge(
     eye_path.cubicTo(top_ctrl1, top_ctrl2, right)
     eye_path.cubicTo(bot_ctrl1, bot_ctrl2, left)
 
-    if is_muted:
-        painter.setPen(QPen(QColor("#9AA8A0"), max(1.5, size * 0.036), Qt.SolidLine, Qt.RoundCap))
-        painter.setBrush(QColor(26, 34, 30))
-        painter.drawPath(eye_path)
-        return
-
-    sclera_color = QColor("#EDF2EF") if not is_idle else QColor("#DCE4DF")
-    painter.setPen(QPen(QColor(237, 242, 239, 170), max(1.0, size * 0.022)))
+    sclera_color = QColor("#EDF2EF") if not is_inactive else QColor("#CBD5CE")
+    painter.setPen(QPen(QColor(237, 242, 239, 175), max(1.0, size * 0.022)))
     painter.setBrush(sclera_color)
     painter.drawPath(eye_path)
 
+    # Clip iris and pupil cleanly inside animated eyelid contour.
     painter.save()
     painter.setClipPath(eye_path)
 
-    iris_r = radius * (0.37 if not is_idle else 0.34)
+    iris_r = radius * 0.37
     iris_grad = QRadialGradient(QPointF(cx, cy), iris_r)
-    if state in ("FOCUSED", "IDLE"):
-        iris_grad.setColorAt(0.0, QColor("#6EE7B7"))
-        iris_grad.setColorAt(0.65, QColor("#34D399"))
-        iris_grad.setColorAt(1.0, QColor("#065F46"))
-    else:
-        iris_grad.setColorAt(0.0, accent.lighter(130))
-        iris_grad.setColorAt(0.68, accent)
-        iris_grad.setColorAt(1.0, accent.darker(155))
+    iris_grad.setColorAt(0.0, accent.lighter(132))
+    iris_grad.setColorAt(0.68, accent)
+    iris_grad.setColorAt(1.0, accent.darker(155))
     painter.setPen(Qt.NoPen)
     painter.setBrush(iris_grad)
     painter.drawEllipse(QPointF(cx, cy), iris_r, iris_r)
 
-    pupil_r = iris_r * 0.46
-    painter.setBrush(QColor("#090D0B"))
+    # Normal dark pupil + specular highlight (fades smoothly during loader state).
+    pupil_r = iris_r * (0.46 + 0.14 * spinner_alpha)
+    pupil_alpha = int(255 * (1.0 - 0.15 * spinner_alpha))
+    painter.setBrush(QColor(9, 13, 11, pupil_alpha))
     painter.drawEllipse(QPointF(cx, cy), pupil_r, pupil_r)
 
-    glint_r = max(1.2, iris_r * 0.22)
-    painter.setBrush(QColor(255, 255, 255, 235))
-    painter.drawEllipse(QPointF(cx - iris_r * 0.28, cy - iris_r * 0.28), glint_r, glint_r)
+    if spinner_alpha < 0.98:
+        glint_r = max(1.2, iris_r * 0.22)
+        glint_alpha = int(235 * (1.0 - spinner_alpha))
+        painter.setBrush(QColor(255, 255, 255, glint_alpha))
+        painter.drawEllipse(QPointF(cx - iris_r * 0.28, cy - iris_r * 0.28), glint_r, glint_r)
+
+    # Dotted loading spinner inside the pupil while AI thinks.
+    if spinner_alpha > 0.02:
+        num_dots = 8
+        orbit_r = pupil_r * 0.56
+        for i in range(num_dots):
+            theta = spinner_angle - (i * 2.0 * math.pi / num_dots)
+            px = cx + orbit_r * math.cos(theta)
+            py = cy + orbit_r * math.sin(theta)
+            trail_factor = 1.0 - (i / num_dots) * 0.82
+            dot_r = max(0.9, iris_r * (0.065 + 0.075 * trail_factor))
+            dot_color = QColor("#FEF3C7")
+            dot_color.setAlpha(int(255 * trail_factor * spinner_alpha))
+            painter.setBrush(dot_color)
+            painter.drawEllipse(QPointF(px, py), dot_r, dot_r)
+
     painter.restore()
 
 
 def render_eye_pixmap(size: int = 64, state: str = "FOCUSED") -> QPixmap:
-    """Render the green eye badge to a transparent QPixmap."""
+    """Render the eye badge to a transparent QPixmap."""
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)

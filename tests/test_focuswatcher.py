@@ -28,6 +28,7 @@ from focuswatcher.config import AppConfig  # noqa: E402
 from focuswatcher.monitor import FocusMonitor  # noqa: E402
 from focuswatcher.tts_engine import TTSEngine  # noqa: E402
 from focuswatcher.ui.changelog_dialog import ChangelogDialog  # noqa: E402
+from focuswatcher.ui.eye_overlay import EyeOverlayWindow  # noqa: E402
 from focuswatcher.ui.resources import EYE_STATE_COLORS  # noqa: E402
 from focuswatcher.updater import (  # noqa: E402
     check_for_update,
@@ -555,19 +556,50 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.1.2")
+        self.assertEqual(APP_VERSION, "1.2.0")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.1.2")
+        self.assertEqual(versions[0], "1.2.0")
+        self.assertIn("1.1.2", versions)
         self.assertIn("1.1.1", versions)
         self.assertIn("1.1.0", versions)
         self.assertIn("1.0.1", versions)
         self.assertIn("1.0.0", versions)
         md = format_changelog_markdown()
-        self.assertIn("v1.1.2", md)
+        self.assertIn("v1.2.0", md)
         dlg = ChangelogDialog()
         dlg.close()
+
+    def test_eye_overlay_wake_blink_loader_and_sleep_animations(self) -> None:
+        eye = EyeOverlayWindow(size=72, x=-1, y=12)
+        eye._anim_timer.stop()
+        self.assertEqual(eye._lid_open, 0.0)
+
+        # Wake up -> opens smoothly and performs a blink around 0.75s-0.85s.
+        eye.set_status("FOCUSED", "Mathe lernen")
+        min_during_blink = 1.0
+        for step_idx in range(30):
+            eye.step_animation(0.04)
+            if 16 <= step_idx <= 24:
+                min_during_blink = min(min_during_blink, eye._lid_open)
+        self.assertLess(min_during_blink, 0.4)
+        self.assertGreater(eye._lid_open, 0.95)
+
+        # AI checking -> dotted loading spinner activates and rotates.
+        eye.set_status("CHECKING", "KI prüft...")
+        angle_before = eye._spinner_angle
+        for _ in range(15):
+            eye.step_animation(0.05)
+        self.assertGreater(eye._spinner_alpha, 0.85)
+        self.assertNotEqual(eye._spinner_angle, angle_before)
+
+        # Back to IDLE -> lid closes smoothly back to 0.0.
+        eye.set_status("IDLE", "Inaktiv")
+        for _ in range(25):
+            eye.step_animation(0.05)
+        self.assertLess(eye._lid_open, 0.05)
+        eye.close()
 
     def test_evaluate_screenshot_proof_multimodal_payload(self) -> None:
         snap = WindowSnapshot(
