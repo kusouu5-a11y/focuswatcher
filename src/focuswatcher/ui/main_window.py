@@ -164,8 +164,12 @@ class MainWindow(QMainWindow):
         self.resize(760, 720)
         self.setStyleSheet(build_stylesheet())
 
-        icon = create_app_icon("FOCUSED")
-        self.setWindowIcon(icon)
+        icon = create_app_icon("IDLE")
+        self._tray_icons = {
+            st: create_app_icon(st)
+            for st in ("IDLE", "FOCUSED", "DEBOUNCING", "CHECKING", "WARNING", "PAUSED", "ERROR")
+        }
+        self.setWindowIcon(self._tray_icons["FOCUSED"])
 
         root = QWidget()
         root.setObjectName("RootWidget")
@@ -968,6 +972,8 @@ class MainWindow(QMainWindow):
         )
         self._state_detail_lbl.setText(detail)
         self.eye_overlay.set_status(state, detail)
+        if state in self._tray_icons:
+            self._tray.setIcon(self._tray_icons[state])
 
         if state == "IDLE":
             self._start_btn.setText("Fokus starten")

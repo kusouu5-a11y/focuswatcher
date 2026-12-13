@@ -28,6 +28,7 @@ from focuswatcher.config import AppConfig  # noqa: E402
 from focuswatcher.monitor import FocusMonitor  # noqa: E402
 from focuswatcher.tts_engine import TTSEngine  # noqa: E402
 from focuswatcher.ui.changelog_dialog import ChangelogDialog  # noqa: E402
+from focuswatcher.ui.resources import EYE_STATE_COLORS  # noqa: E402
 from focuswatcher.updater import (  # noqa: E402
     check_for_update,
     extract_update_zip,
@@ -554,14 +555,17 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.1.1")
+        self.assertEqual(APP_VERSION, "1.1.2")
+        self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
+        self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.1.1")
+        self.assertEqual(versions[0], "1.1.2")
+        self.assertIn("1.1.1", versions)
         self.assertIn("1.1.0", versions)
         self.assertIn("1.0.1", versions)
         self.assertIn("1.0.0", versions)
         md = format_changelog_markdown()
-        self.assertIn("v1.1.1", md)
+        self.assertIn("v1.1.2", md)
         dlg = ChangelogDialog()
         dlg.close()
 

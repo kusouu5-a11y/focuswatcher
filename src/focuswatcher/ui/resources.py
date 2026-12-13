@@ -21,7 +21,7 @@ EYE_STATE_COLORS: dict[str, QColor] = {
     "CHECKING": QColor(ACCENT_AMBER),
     "WARNING": QColor(ACCENT_DANGER),
     "PAUSED": QColor(SLATE_MOSS),
-    "IDLE": QColor(ACCENT_EMERALD),
+    "IDLE": QColor(SLATE_MOSS),
     "ERROR": QColor("#FB923C"),
 }
 
@@ -41,7 +41,7 @@ def paint_eye_badge(
     radius = size * 0.43
 
     accent = EYE_STATE_COLORS.get(state, EYE_STATE_COLORS["FOCUSED"])
-    is_muted = state == "PAUSED"
+    is_muted = state in ("PAUSED", "IDLE")
     is_idle = state == "IDLE"
 
     # Subtle ambient halo (no harsh neon bloom).

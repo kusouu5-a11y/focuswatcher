@@ -17,6 +17,14 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.1.2",
+        date="2026-12-13",
+        title="Graues Auge im Ruhezustand",
+        changes=(
+            "Auge oben in der Mitte sowie das System-Tray-Icon werden im inaktiven Zustand (IDLE/Pausiert) grau dargestellt und leuchten erst bei gestarteter Fokus-Session grün.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.1.1",
         date="2026-12-13",
         title="10-Sekunden Standard-Countdown",

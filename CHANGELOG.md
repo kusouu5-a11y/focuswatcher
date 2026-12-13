@@ -2,6 +2,9 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.1.2 (2026-12-13) – Graues Auge im Ruhezustand
+- Auge oben in der Mitte sowie das System-Tray-Icon werden im inaktiven Zustand (`IDLE`/Pausiert) grau dargestellt und leuchten erst bei gestarteter Fokus-Session grün.
+
 ## v1.1.1 (2026-12-13) – 10-Sekunden Standard-Countdown
 - Standard-Countdown für automatisches Schließen bzw. Minimieren von 30 auf 10 Sekunden verkürzt (weiterhin in den Einstellungen anpassbar).
 
