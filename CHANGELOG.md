@@ -2,6 +2,9 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.2.2 (2026-12-13) – Ganzes Auge zuckt & glitcht intensiver
+- Bei Ablenkungen (Rot) zuckt jetzt das komplette Auge inklusive Außenring und Countdown-Kreis mit deutlichem RGB-Split und horizontalen Glitch-Slices.
+
 ## v1.2.1 (2026-12-13) – Rotes Ausrufezeichen-Auge mit Glitch & langsames Schließen
 - Beim Beenden oder Pausieren schließt sich das Auge langsam (0,75 s) statt abrupt abzufallen.
 - Bei einer Ablenkung (Rot) verwandelt sich die Pupille in ein rotes Ausrufezeichen (`!`) und das Auge zuckt und glitcht dezent.

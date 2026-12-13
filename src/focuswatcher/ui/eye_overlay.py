@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QMouseEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import QMenu, QWidget
 
-from focuswatcher.ui.resources import EYE_STATE_COLORS, paint_eye_badge
+from focuswatcher.ui.resources import EYE_STATE_COLORS, paint_eye_glitched
 
 
 def _lerp(a: float, b: float, t: float) -> float:
@@ -45,7 +45,8 @@ class EyeOverlayWindow(QWidget):
     quit_requested = Signal()
 
     DEFAULT_SIZE = 72
-    DEFAULT_Y = 12
+    DEFAULT_Y = 4
+    GLITCH_PAD = 12
     SLEEP_DURATION = 0.75
 
     def __init__(
@@ -81,7 +82,8 @@ class EyeOverlayWindow(QWidget):
         self._jitter_x = 0.0
         self._jitter_y = 0.0
         self._glitch_strength = 0.0
-        self._glitch_cooldown = 0.25
+        self._glitch_seed = 1
+        self._glitch_cooldown = 0.12
         self._glitch_burst_left = 0.0
         self._rng = random.Random(42)
 
@@ -96,7 +98,8 @@ class EyeOverlayWindow(QWidget):
         self._press_pos: Optional[QPoint] = None
         self._moved = False
 
-        self.setFixedSize(self._size, self._size)
+        dim = self._widget_dim()
+        self.setFixedSize(dim, dim)
         initial_x = self.center_top_x(self._size) if self._auto_center else x
         self.set_clamped_position(initial_x, y)
 
@@ -105,26 +108,31 @@ class EyeOverlayWindow(QWidget):
         self._anim_timer.timeout.connect(self._advance_animation)
         self._anim_timer.start()
 
+    def _widget_dim(self) -> int:
+        return self._size + 2 * self.GLITCH_PAD
+
     @property
     def is_auto_centered(self) -> bool:
         return self._auto_center
 
-    @staticmethod
-    def center_top_x(size: int) -> int:
+    @classmethod
+    def center_top_x(cls, size: int) -> int:
         """Compute horizontally centered X coordinate on the primary screen."""
+        widget_dim = size + 2 * cls.GLITCH_PAD
         screen = QGuiApplication.primaryScreen()
         if screen is None:
             return 14
         geom = screen.availableGeometry()
-        return geom.left() + (geom.width() - size) // 2
+        return geom.left() + (geom.width() - widget_dim) // 2
 
     def set_clamped_position(self, x: int, y: int) -> None:
         """Move the overlay while keeping it inside the primary screen."""
+        dim = self._widget_dim()
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
             geom = screen.availableGeometry()
-            x = max(geom.left() + 4, min(x, geom.right() - self._size - 4))
-            y = max(geom.top() + 4, min(y, geom.bottom() - self._size - 4))
+            x = max(geom.left(), min(x, geom.right() - dim))
+            y = max(geom.top(), min(y, geom.bottom() - dim))
         self.move(x, y)
 
     def set_eye_size(self, size: int) -> None:
@@ -134,12 +142,13 @@ class EyeOverlayWindow(QWidget):
             return
         old_center = self.frameGeometry().center()
         self._size = new_size
-        self.setFixedSize(self._size, self._size)
+        dim = self._widget_dim()
+        self.setFixedSize(dim, dim)
         if self._auto_center:
             self.set_clamped_position(self.center_top_x(self._size), self.y())
         else:
-            new_x = old_center.x() - self._size // 2
-            new_y = old_center.y() - self._size // 2
+            new_x = old_center.x() - dim // 2
+            new_y = old_center.y() - dim // 2
             self.set_clamped_position(new_x, new_y)
         self.update()
 
@@ -164,15 +173,14 @@ class EyeOverlayWindow(QWidget):
             self._blink_elapsed = None
             self._next_blink_in = 8.5
         elif not was_inactive and not is_active:
-            # Slow smooth eyelid closing animation when stopping/pausing.
             self._wake_elapsed = None
             self._blink_elapsed = None
             self._sleep_start_lid = self._lid_open
             self._sleep_elapsed = 0.0
 
         if state == "WARNING" and prev_state != "WARNING":
-            self._glitch_cooldown = 0.05
-            self._glitch_burst_left = 0.12
+            self._glitch_cooldown = 0.08
+            self._glitch_burst_left = 0.16
 
         tip = f"FocusWatcher ({state})"
         if detail:
@@ -188,7 +196,7 @@ class EyeOverlayWindow(QWidget):
     def step_animation(self, dt: float) -> None:
         """Advance animation timelines by dt seconds (also used in deterministic tests)."""
         dt = max(0.001, min(0.1, dt))
-        pulse_speed = 4.2 if self._state == "WARNING" else 1.8
+        pulse_speed = 4.6 if self._state == "WARNING" else 1.8
         self._phase = (self._phase + pulse_speed * dt) % (2.0 * math.pi)
 
         is_inactive = self._state in ("IDLE", "PAUSED")
@@ -202,23 +210,24 @@ class EyeOverlayWindow(QWidget):
         if self._spinner_alpha > 0.01:
             self._spinner_angle = (self._spinner_angle + 5.2 * dt) % (2.0 * math.pi)
 
-        # Red '!' pupil + subtle twitch & glitch during WARNING.
+        # Red '!' pupil + aggressive whole-badge twitch & horizontal-slice glitch during WARNING.
         target_alert = 1.0 if self._state == "WARNING" else 0.0
         self._alert_alpha = _lerp(self._alert_alpha, target_alert, min(1.0, dt * 10.0))
         if self._state == "WARNING":
+            self._glitch_seed = (self._glitch_seed + 1) % 10000
             if self._glitch_burst_left > 0.0:
                 self._glitch_burst_left = max(0.0, self._glitch_burst_left - dt)
-                self._jitter_x = self._rng.uniform(-2.6, 2.6)
-                self._jitter_y = self._rng.uniform(-1.3, 1.3)
-                self._glitch_strength = self._rng.uniform(0.55, 1.0)
+                self._jitter_x = self._rng.uniform(-7.0, 7.0)
+                self._jitter_y = self._rng.uniform(-4.2, 4.2)
+                self._glitch_strength = self._rng.uniform(0.70, 1.0)
             else:
                 self._glitch_cooldown -= dt
-                self._jitter_x = _lerp(self._jitter_x, self._rng.uniform(-0.4, 0.4), min(1.0, dt * 16.0))
-                self._jitter_y = _lerp(self._jitter_y, self._rng.uniform(-0.25, 0.25), min(1.0, dt * 16.0))
-                self._glitch_strength = _lerp(self._glitch_strength, 0.0, min(1.0, dt * 18.0))
+                self._jitter_x = self._rng.uniform(-1.8, 1.8)
+                self._jitter_y = self._rng.uniform(-1.0, 1.0)
+                self._glitch_strength = _lerp(self._glitch_strength, 0.15, min(1.0, dt * 14.0))
                 if self._glitch_cooldown <= 0.0:
-                    self._glitch_burst_left = self._rng.uniform(0.07, 0.13)
-                    self._glitch_cooldown = self._rng.uniform(0.28, 0.65)
+                    self._glitch_burst_left = self._rng.uniform(0.09, 0.18)
+                    self._glitch_cooldown = self._rng.uniform(0.10, 0.28)
         else:
             self._jitter_x = _lerp(self._jitter_x, 0.0, min(1.0, dt * 18.0))
             self._jitter_y = _lerp(self._jitter_y, 0.0, min(1.0, dt * 18.0))
@@ -286,9 +295,12 @@ class EyeOverlayWindow(QWidget):
         painter = QPainter(self)
         try:
             pulse = 0.5 + 0.5 * math.sin(self._phase)
-            paint_eye_badge(
+            pad = self.GLITCH_PAD
+            badge_rect = QRectF(pad + 2, pad + 2, self._size - 4, self._size - 4)
+            paint_eye_glitched(
                 painter,
-                QRectF(2, 2, self.width() - 4, self.height() - 4),
+                QRectF(0, 0, self.width(), self.height()),
+                badge_rect,
                 state=self._state,
                 pulse=pulse,
                 countdown_ratio=self._countdown_ratio,
@@ -299,6 +311,7 @@ class EyeOverlayWindow(QWidget):
                 jitter_x=self._jitter_x,
                 jitter_y=self._jitter_y,
                 glitch_strength=self._glitch_strength,
+                glitch_seed=self._glitch_seed,
                 accent_override=self._current_color,
             )
         finally:

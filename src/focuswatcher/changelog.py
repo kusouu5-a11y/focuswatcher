@@ -17,6 +17,14 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.2.2",
+        date="2026-12-13",
+        title="Ganzes Auge zuckt & glitcht intensiver",
+        changes=(
+            "Bei Ablenkungen (Rot) zuckt jetzt das komplette Auge inklusive Außenring und Countdown-Kreis mit deutlichem RGB-Split und horizontalen Glitch-Slices.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.2.1",
         date="2026-12-13",
         title="Rotes Ausrufezeichen-Auge mit Glitch & langsames Schließen",

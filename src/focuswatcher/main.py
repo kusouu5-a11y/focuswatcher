@@ -19,7 +19,7 @@ from focuswatcher.ui.changelog_dialog import ChangelogDialog
 from focuswatcher.ui.countdown_overlay import CountdownOverlay
 from focuswatcher.ui.eye_overlay import EyeOverlayWindow
 from focuswatcher.ui.main_window import MainWindow
-from focuswatcher.ui.resources import create_app_icon, paint_eye_badge, render_eye_pixmap
+from focuswatcher.ui.resources import create_app_icon, paint_eye_badge, paint_eye_glitched, render_eye_pixmap
 from focuswatcher.ui.theme import BG_CANVAS
 
 _ERROR_ALREADY_EXISTS = 183
@@ -125,7 +125,7 @@ def _render_preview(out_dir: str) -> int:
         painter.end()
     eye_sheet.save(str(target_dir / "eye_states.png"))
 
-    anim_sheet = QPixmap(648, 112)
+    anim_sheet = QPixmap(668, 128)
     anim_sheet.fill(QColor(BG_CANVAS))
     anim_painter = QPainter(anim_sheet)
     try:
@@ -136,12 +136,15 @@ def _render_preview(out_dir: str) -> int:
             ("FOCUSED", 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
             ("CHECKING", 1.0, 1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0),
             ("WARNING", 1.0, 0.0, 0.0, 0.70, 1.0, 0.0, 0.0, 0.0),
-            ("WARNING", 1.0, 0.0, 0.0, 0.55, 1.0, 2.1, -0.9, 0.9),
+            ("WARNING", 1.0, 0.0, 0.0, 0.55, 1.0, 5.2, -2.5, 0.95),
         ]
         for idx, (st, lid, sp_alpha, sp_angle, ratio, al_alpha, jx, jy, gl) in enumerate(frames):
-            paint_eye_badge(
+            cell_rect = QRectF(10 + idx * 92, 16, 92, 96)
+            badge_rect = QRectF(20 + idx * 92, 28, 72, 72)
+            paint_eye_glitched(
                 anim_painter,
-                QRectF(18 + idx * 88, 20, 72, 72),
+                cell_rect,
+                badge_rect,
                 state=st,
                 pulse=0.65,
                 countdown_ratio=ratio,
@@ -152,6 +155,7 @@ def _render_preview(out_dir: str) -> int:
                 jitter_x=jx,
                 jitter_y=jy,
                 glitch_strength=gl,
+                glitch_seed=77,
             )
     finally:
         anim_painter.end()

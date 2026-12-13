@@ -556,11 +556,12 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.2.1")
+        self.assertEqual(APP_VERSION, "1.2.2")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.2.1")
+        self.assertEqual(versions[0], "1.2.2")
+        self.assertIn("1.2.1", versions)
         self.assertIn("1.2.0", versions)
         self.assertIn("1.1.2", versions)
         self.assertIn("1.1.1", versions)
@@ -568,7 +569,7 @@ class FocusWatcherTests(unittest.TestCase):
         self.assertIn("1.0.1", versions)
         self.assertIn("1.0.0", versions)
         md = format_changelog_markdown()
-        self.assertIn("v1.2.1", md)
+        self.assertIn("v1.2.2", md)
         dlg = ChangelogDialog()
         dlg.close()
 
@@ -595,14 +596,17 @@ class FocusWatcherTests(unittest.TestCase):
         self.assertGreater(eye._spinner_alpha, 0.85)
         self.assertNotEqual(eye._spinner_angle, angle_before)
 
-        # WARNING -> red '!' pupil activates and triggers twitch/glitch bursts.
+        # WARNING -> red '!' pupil activates and triggers intense whole-badge twitch/glitch bursts.
         eye.set_status("WARNING", "Ablenkung!")
         max_glitch = 0.0
+        max_jitter = 0.0
         for _ in range(30):
             eye.step_animation(0.05)
             max_glitch = max(max_glitch, eye._glitch_strength)
+            max_jitter = max(max_jitter, abs(eye._jitter_x))
         self.assertGreater(eye._alert_alpha, 0.85)
-        self.assertGreater(max_glitch, 0.4)
+        self.assertGreater(max_glitch, 0.65)
+        self.assertGreaterEqual(max_jitter, 2.5)
 
         # Back to IDLE -> lid closes slowly over ~0.75s.
         eye.set_status("IDLE", "Inaktiv")

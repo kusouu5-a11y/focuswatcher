@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 import struct
 from pathlib import Path
 from typing import Optional
@@ -225,6 +226,124 @@ def paint_eye_badge(
         painter.drawRect(QRectF(cx - radius, bar2_y, radius * 2, bar_h * 0.8))
 
     painter.restore()
+
+
+def paint_eye_glitched(
+    painter: QPainter,
+    canvas_rect: QRectF,
+    badge_rect: QRectF,
+    state: str = "FOCUSED",
+    pulse: float = 0.5,
+    countdown_ratio: float = 0.0,
+    lid_open: Optional[float] = None,
+    spinner_alpha: float = 0.0,
+    spinner_angle: float = 0.0,
+    alert_alpha: float = 0.0,
+    jitter_x: float = 0.0,
+    jitter_y: float = 0.0,
+    glitch_strength: float = 0.0,
+    glitch_seed: int = 0,
+    accent_override: Optional[QColor] = None,
+) -> None:
+    """Render the entire eye badge with whole-badge twitch, RGB split, and horizontal tear slices."""
+    cw = max(1, int(round(canvas_rect.width())))
+    ch = max(1, int(round(canvas_rect.height())))
+    shifted_badge = badge_rect.translated(jitter_x, jitter_y)
+
+    if glitch_strength <= 0.05:
+        paint_eye_badge(
+            painter,
+            shifted_badge,
+            state=state,
+            pulse=pulse,
+            countdown_ratio=countdown_ratio,
+            lid_open=lid_open,
+            spinner_alpha=spinner_alpha,
+            spinner_angle=spinner_angle,
+            alert_alpha=alert_alpha,
+            jitter_x=0.0,
+            jitter_y=0.0,
+            glitch_strength=0.0,
+            accent_override=accent_override,
+        )
+        return
+
+    # Render whole badge (glow, circle, ring, eye, '!') into an offscreen buffer.
+    base_pix = QPixmap(cw, ch)
+    base_pix.fill(Qt.transparent)
+    buf_painter = QPainter(base_pix)
+    try:
+        local_rect = QRectF(
+            shifted_badge.x() - canvas_rect.x(),
+            shifted_badge.y() - canvas_rect.y(),
+            shifted_badge.width(),
+            shifted_badge.height(),
+        )
+        paint_eye_badge(
+            buf_painter,
+            local_rect,
+            state=state,
+            pulse=pulse,
+            countdown_ratio=countdown_ratio,
+            lid_open=lid_open,
+            spinner_alpha=spinner_alpha,
+            spinner_angle=spinner_angle,
+            alert_alpha=alert_alpha,
+            jitter_x=0.0,
+            jitter_y=0.0,
+            glitch_strength=glitch_strength,
+            accent_override=accent_override,
+        )
+    finally:
+        buf_painter.end()
+
+    ox = canvas_rect.x()
+    oy = canvas_rect.y()
+    g = max(0.0, min(1.0, float(glitch_strength)))
+
+    # 1. Whole-badge chromatic ghost copies shifted left/right.
+    split_dx = 4.6 * g
+    painter.save()
+    painter.setOpacity(0.38 * g)
+    painter.drawPixmap(QPointF(ox - split_dx, oy - 0.8 * g), base_pix)
+    painter.drawPixmap(QPointF(ox + split_dx, oy + 0.8 * g), base_pix)
+    painter.restore()
+
+    # 2. Main whole badge.
+    painter.drawPixmap(QPointF(ox, oy), base_pix)
+
+    # 3. Horizontal tear slices shifting bands of the whole badge left/right.
+    rng = random.Random(glitch_seed)
+    by = shifted_badge.y() - oy
+    bh = shifted_badge.height()
+    for _ in range(4):
+        sy = max(0.0, by + rng.uniform(0.08, 0.84) * bh)
+        sh = min(ch - sy, rng.uniform(3.0, max(4.0, bh * 0.14)))
+        if sh <= 1.0:
+            continue
+        shift_x = rng.choice((-1.0, 1.0)) * rng.uniform(4.5, 11.5) * g
+        painter.drawPixmap(
+            QRectF(ox + shift_x, oy + sy, float(cw), sh),
+            base_pix,
+            QRectF(0.0, sy, float(cw), sh),
+        )
+
+    # 4. Crisp flash scanlines across the whole badge.
+    for _ in range(3):
+        bar_y = oy + by + rng.uniform(0.10, 0.90) * bh
+        bar_h = rng.uniform(1.4, 2.6)
+        bar_x = ox + (shifted_badge.x() - ox) + rng.uniform(-6.0, 6.0) * g
+        bar_w = shifted_badge.width() * rng.uniform(0.55, 1.05)
+        bar_col = rng.choice(
+            [
+                QColor(255, 77, 90, int(175 * g)),
+                QColor(56, 189, 248, int(145 * g)),
+                QColor(237, 242, 239, int(130 * g)),
+            ]
+        )
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(bar_col)
+        painter.drawRect(QRectF(bar_x, bar_y, bar_w, bar_h))
 
 
 def render_eye_pixmap(size: int = 64, state: str = "FOCUSED") -> QPixmap:
