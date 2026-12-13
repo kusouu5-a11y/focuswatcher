@@ -68,7 +68,7 @@ class AppConfig:
     voice_volume: int = 30
     voice_rate: str = "+25%"
     debounce_seconds: int = 6
-    countdown_seconds: int = 30
+    countdown_seconds: int = 10
     poll_interval_ms: int = 1000
     eye_size: int = 72
     eye_x: int = -1
@@ -76,7 +76,7 @@ class AppConfig:
     last_goal: str = ""
     auto_check_updates: bool = True
     auto_install_updates: bool = True
-    config_version: int = 2
+    config_version: int = 3
     always_allowed_apps: list[str] = field(default_factory=lambda: list(DEFAULT_ALLOWED_APPS))
     protected_editors: list[str] = field(default_factory=lambda: list(DEFAULT_PROTECTED_EDITORS))
 
@@ -97,13 +97,16 @@ class AppConfig:
         raw_allowed = raw.get("always_allowed_apps")
         allowed = [str(x) for x in raw_allowed] if isinstance(raw_allowed, list) else list(DEFAULT_ALLOWED_APPS)
         config_version = int(raw.get("config_version", 1))
+        countdown_val = max(5, min(300, int(raw.get("countdown_seconds", defaults.countdown_seconds))))
         if config_version < 2:
             existing_lower = {item.lower() for item in allowed}
             for extra in ("Discord.exe", "Spotify.exe"):
                 if extra.lower() not in existing_lower:
                     allowed.append(extra)
                     existing_lower.add(extra.lower())
-            config_version = 2
+        if config_version < 3 and countdown_val == 30:
+            countdown_val = defaults.countdown_seconds
+        config_version = max(config_version, 3)
         protected = raw.get("protected_editors")
         provider = str(raw.get("provider", defaults.provider))
         model = str(raw.get("model", defaults.model))
@@ -129,7 +132,7 @@ class AppConfig:
             voice_volume=max(5, min(100, int(raw.get("voice_volume", defaults.voice_volume)))),
             voice_rate=voice_rate,
             debounce_seconds=max(2, min(60, int(raw.get("debounce_seconds", defaults.debounce_seconds)))),
-            countdown_seconds=max(5, min(300, int(raw.get("countdown_seconds", defaults.countdown_seconds)))),
+            countdown_seconds=countdown_val,
             poll_interval_ms=max(500, min(5000, int(raw.get("poll_interval_ms", defaults.poll_interval_ms)))),
             eye_size=max(44, min(128, int(raw.get("eye_size", defaults.eye_size)))),
             eye_x=eye_x,

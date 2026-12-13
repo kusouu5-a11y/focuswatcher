@@ -17,6 +17,14 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.1.1",
+        date="2026-12-13",
+        title="10-Sekunden Standard-Countdown",
+        changes=(
+            "Standard-Countdown für automatisches Schließen bzw. Minimieren von 30 auf 10 Sekunden verkürzt (weiterhin in den Einstellungen anpassbar).",
+        ),
+    ),
+    ChangelogEntry(
         version="1.1.0",
         date="2026-12-13",
         title="Auto-Updater, In-App-Changelog & Screenshot-Beweis",

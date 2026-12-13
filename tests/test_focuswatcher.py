@@ -91,6 +91,7 @@ class FocusWatcherTests(unittest.TestCase):
             self.assertEqual(cfg.voice_rate, "+25%")
             self.assertTrue(cfg.auto_check_updates)
             self.assertTrue(cfg.auto_install_updates)
+            self.assertEqual(cfg.countdown_seconds, 10)
             self.assertEqual(cfg.eye_size, 72)
             self.assertEqual(cfg.eye_x, -1)
             self.assertIn("Discord.exe", cfg.always_allowed_apps)
@@ -125,6 +126,7 @@ class FocusWatcherTests(unittest.TestCase):
                         "model": "gemini-2.5-flash",
                         "voice": "de-DE-KatjaNeural",
                         "api_key": "k",
+                        "countdown_seconds": 30,
                         "eye_x": 14,
                         "eye_y": 14,
                         "always_allowed_apps": ["explorer.exe"],
@@ -135,6 +137,7 @@ class FocusWatcherTests(unittest.TestCase):
             migrated = AppConfig.load(legacy_path)
             self.assertEqual(migrated.model, "gemini-4-hydrogen")
             self.assertEqual(migrated.voice, "de-DE-KillianNeural")
+            self.assertEqual(migrated.countdown_seconds, 10)
             self.assertEqual(migrated.eye_x, -1)
             self.assertEqual(migrated.eye_y, 12)
             self.assertIn("Discord.exe", migrated.always_allowed_apps)
@@ -551,13 +554,14 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.1.0")
+        self.assertEqual(APP_VERSION, "1.1.1")
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.1.0")
+        self.assertEqual(versions[0], "1.1.1")
+        self.assertIn("1.1.0", versions)
         self.assertIn("1.0.1", versions)
         self.assertIn("1.0.0", versions)
         md = format_changelog_markdown()
-        self.assertIn("v1.1.0", md)
+        self.assertIn("v1.1.1", md)
         dlg = ChangelogDialog()
         dlg.close()
 

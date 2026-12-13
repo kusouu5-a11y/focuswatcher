@@ -40,13 +40,13 @@ LIESMICH_TEXT = """FocusWatcher - Dein KI-Fokus-Assistent für Windows
 - Oben in der Mitte erscheint dauerhaft ein grünes Auge (Größe unter Einstellungen anpassbar):
   * Grün: Du bist im Fokus.
   * Gelb/Orange: Tab-Wechsel-Puffer oder KI prüft gerade.
-  * Rot mit Ring: Ablenkung erkannt, 30s Countdown läuft.
+  * Rot mit Ring: Ablenkung erkannt, 10s Countdown läuft.
   * Linksklick öffnet das Fenster, Ziehen verschiebt das Auge, Rechtsklick öffnet das Menü.
 - Bei einer Ablenkung spricht die App per Edge-TTS genau aus, was du schließen sollst.
 - Discord und Spotify werden standardmäßig ignoriert (unter Einstellungen -> Programm-Regeln anpassbar).
 - Wenn ein Tab fälschlich gemeldet wird, klicke "Passt zum Ziel" -> "Screenshot-Beweis senden": Die KI prüft dann einmalig per Screenshot im Arbeitsspeicher, ob der Inhalt wirklich passt.
 - Updates: FocusWatcher prüft beim Start automatisch GitHub (kusouu5-a11y/focuswatcher) auf neue Releases und installiert sie auf Wunsch automatisch (unter Einstellungen -> Updates anpassbar; dein API-Key bleibt erhalten).
-- Schließt du das Tab/Fenster nicht innerhalb von 30 Sekunden, wird bei Browsern nur der aktive Tab (Ctrl+W) geschlossen. Ist nur noch 1 Tab offen oder arbeitest du in einem geschützten Editor (Word, VS Code), wird nur minimiert.
+- Schließt du das Tab/Fenster nicht innerhalb von 10 Sekunden, wird bei Browsern nur der aktive Tab (Ctrl+W) geschlossen. Ist nur noch 1 Tab offen oder arbeitest du in einem geschützten Editor (Word, VS Code), wird nur minimiert.
 """
 
 

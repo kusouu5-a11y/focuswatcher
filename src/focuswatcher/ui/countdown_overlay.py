@@ -119,7 +119,7 @@ class CountdownOverlay(QWidget):
         header_row.addWidget(self._title_lbl)
         header_row.addStretch(1)
 
-        self._timer_pill = QLabel("30s")
+        self._timer_pill = QLabel("10s")
         self._timer_pill.setStyleSheet(
             f"background-color: {DANGER_SURFACE}; color: {DANGER_TEXT}; "
             f"border: 1px solid {DANGER_BORDER}; border-radius: 8px; "

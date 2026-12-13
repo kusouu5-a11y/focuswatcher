@@ -2,6 +2,9 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.1.1 (2026-12-13) – 10-Sekunden Standard-Countdown
+- Standard-Countdown für automatisches Schließen bzw. Minimieren von 30 auf 10 Sekunden verkürzt (weiterhin in den Einstellungen anpassbar).
+
 ## v1.1.0 (2026-12-13) – Auto-Updater, In-App-Changelog & Screenshot-Beweis
 - GitHub Auto-Updater (`kusouu5-a11y/focuswatcher`): Prüft beim Start automatisch auf neue Releases, lädt `FocusWatcher-Windows.zip` herunter, ersetzt die App-Dateien und startet neu (API-Key & Einstellungen bleiben erhalten).
 - Transparenter In-App-Changelog direkt über die Versions-Pille oben links sowie unter Einstellungen -> Updates.
