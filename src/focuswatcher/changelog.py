@@ -17,6 +17,16 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.2.5",
+        date="2026-12-13",
+        title="Auto-Updater 100%-Absturz behoben",
+        changes=(
+            "Auto-Updater von cmd-Batch auf einen sauberen PowerShell-Updater umgestellt (wartet per Wait-Process zuverlässig aufs Programmende, unterstützt Leerzeichen & Umlaute und aktualisiert _internal + FocusWatcher.exe sicher ohne fremde Ordnerdateien zu löschen).",
+            "100%-Crash nach dem Download behoben: Hintergrund-Threads (QThread) werden vor dem Beenden sauber abgewartet und der Entpack-Status live angezeigt.",
+            "Schreibrechte im Programmordner werden vor dem Update-Start geprüft.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.2.4",
         date="2026-12-13",
         title="Sauberer Schockwellen-Alarm statt Glitch-Slices",

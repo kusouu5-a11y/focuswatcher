@@ -2,6 +2,11 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.2.5 (2026-12-13) – Auto-Updater 100%-Absturz behoben
+- Auto-Updater von cmd-Batch auf einen sauberen PowerShell-Updater umgestellt (wartet per `Wait-Process` zuverlässig aufs Programmende, unterstützt Leerzeichen & Umlaute und aktualisiert `_internal` + `FocusWatcher.exe` sicher ohne fremde Ordnerdateien zu löschen).
+- 100%-Crash nach dem Download behoben: Hintergrund-Threads (`QThread`) werden vor dem Beenden sauber abgewartet und der Entpack-Status live angezeigt.
+- Schreibrechte im Programmordner werden vor dem Update-Start geprüft.
+
 ## v1.2.4 (2026-12-13) – Sauberer Schockwellen-Alarm statt Glitch-Slices
 - Chaotische Glitch-Slices entfernt: Stattdessen zuckt das ganze Auge knackig mit dezentem Echo, leuchtendem rotem Ausrufezeichen (`!`) und einem pulsierenden roten Alarm-Ring.
 

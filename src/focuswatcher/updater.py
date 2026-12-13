@@ -237,36 +237,109 @@ def extract_update_zip(zip_path: Path, extract_dir: Path) -> Path:
     raise RuntimeError("Update-Archiv enthält keine FocusWatcher.exe.")
 
 
-def launch_windows_self_update(payload_dir: Path, install_dir: Path, pid: int) -> Path:
-    """Spawn a detached Windows batch script to swap app files after exit and relaunch."""
+def can_write_install_dir(install_dir: Path) -> bool:
+    """Return True if the installation directory is writable by the current user."""
+    probe = install_dir / f".fw_write_test_{os.getpid()}"
+    try:
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def _ps_escape(value: Path) -> str:
+    return str(value).replace("'", "''")
+
+
+def launch_windows_self_update(
+    payload_dir: Path,
+    install_dir: Path,
+    pid: int,
+    relaunch: bool = True,
+) -> Path:
+    """Spawn a hidden PowerShell updater that waits for exit, swaps files safely, and relaunches."""
     work_dir = Path(tempfile.gettempdir()) / "FocusWatcher_Update"
     work_dir.mkdir(parents=True, exist_ok=True)
-    bat_path = work_dir / "apply_update.bat"
+    ps1_path = work_dir / "apply_update.ps1"
+    log_path = work_dir / "update.log"
     exe_path = install_dir / "FocusWatcher.exe"
     extract_root = payload_dir.parent if payload_dir.name.lower() == "focuswatcher" else payload_dir
 
-    script = (
-        "@echo off\r\n"
-        "setlocal\r\n"
-        f'set "TARGET_PID={int(pid)}"\r\n'
-        "for /L %%i in (1,1,30) do (\r\n"
-        '  tasklist /FI "PID eq %TARGET_PID%" 2>nul | find "%TARGET_PID%" >nul\r\n'
-        "  if errorlevel 1 goto copy_files\r\n"
-        "  timeout /t 1 /nobreak >nul\r\n"
-        ")\r\n"
-        ":copy_files\r\n"
-        f'robocopy "{payload_dir}" "{install_dir}" /E /IS /IT /R:5 /W:1 >nul\r\n'
-        f'start "" "{exe_path}"\r\n'
-        f'rmdir /S /Q "{extract_root}" 2>nul\r\n'
+    relaunch_block = (
+        'Log "Relaunching FocusWatcher.exe"\n'
+        'Start-Process -FilePath $ExePath -WorkingDirectory $InstallDir\n'
+        if relaunch
+        else 'Log "Relaunch skipped (test mode)"\n'
     )
-    bat_path.write_text(script, encoding="utf-8")
 
-    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) | getattr(
-        subprocess, "DETACHED_PROCESS", 0x00000008
+    script = (
+        "$ErrorActionPreference = 'Continue'\n"
+        f"$TargetPid = {int(pid)}\n"
+        f"$PayloadDir = '{_ps_escape(payload_dir)}'\n"
+        f"$InstallDir = '{_ps_escape(install_dir)}'\n"
+        f"$ExePath = '{_ps_escape(exe_path)}'\n"
+        f"$ExtractRoot = '{_ps_escape(extract_root)}'\n"
+        f"$LogPath = '{_ps_escape(log_path)}'\n"
+        "function Log($msg) {\n"
+        "  $ts = Get-Date -Format 'HH:mm:ss'\n"
+        '  Add-Content -LiteralPath $LogPath -Value "[$ts] $msg" -Encoding UTF8 -ErrorAction SilentlyContinue\n'
+        "}\n"
+        "Set-Content -LiteralPath $LogPath -Value '=== FocusWatcher Update Start ===' -Encoding UTF8 -ErrorAction SilentlyContinue\n"
+        'Log "Waiting for PID $TargetPid"\n'
+        "Wait-Process -Id $TargetPid -Timeout 25 -ErrorAction SilentlyContinue\n"
+        "Start-Sleep -Milliseconds 700\n"
+        "$PayloadInternal = Join-Path $PayloadDir '_internal'\n"
+        "$InstallInternal = Join-Path $InstallDir '_internal'\n"
+        "if (Test-Path -LiteralPath $PayloadInternal) {\n"
+        '  Log "Mirroring _internal via robocopy"\n'
+        "  & robocopy $PayloadInternal $InstallInternal /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null\n"
+        "  if ($LASTEXITCODE -ge 8) {\n"
+        '    Log "Robocopy exited with $LASTEXITCODE"\n'
+        "  }\n"
+        "}\n"
+        "Get-ChildItem -LiteralPath $PayloadDir -File | ForEach-Object {\n"
+        "  $dest = Join-Path $InstallDir $_.Name\n"
+        "  for ($try = 1; $try -le 10; $try++) {\n"
+        "    try {\n"
+        "      Copy-Item -LiteralPath $_.FullName -Destination $dest -Force -ErrorAction Stop\n"
+        "      break\n"
+        "    } catch {\n"
+        "      if ($try -eq 10) {\n"
+        '        Log "Failed copying $($_.Name): $($_.Exception.Message)"\n'
+        "      } else {\n"
+        "        Start-Sleep -Milliseconds 500\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+        f"{relaunch_block}"
+        "if (Test-Path -LiteralPath $ExtractRoot) {\n"
+        "  Remove-Item -LiteralPath $ExtractRoot -Recurse -Force -ErrorAction SilentlyContinue\n"
+        "}\n"
+        'Log "Update finished"\n'
     )
+    # Write UTF-8 with BOM so Windows PowerShell 5.1 parses German umlauts cleanly.
+    ps1_path.write_text(script, encoding="utf-8-sig")
+
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     subprocess.Popen(
-        ["cmd.exe", "/c", str(bat_path)],
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            str(ps1_path),
+        ],
+        cwd=str(work_dir),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         creationflags=creation_flags,
         close_fds=True,
     )
-    return bat_path
+    return ps1_path

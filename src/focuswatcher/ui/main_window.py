@@ -47,6 +47,7 @@ from focuswatcher.screenshot import capture_window_jpeg
 from focuswatcher.updater import (
     ReleaseInfo,
     UpdateCheckResult,
+    can_write_install_dir,
     check_for_update,
     download_update_zip,
     extract_update_zip,
@@ -113,6 +114,7 @@ class _UpdateCheckThread(QThread):
 
 class _UpdateDownloadThread(QThread):
     progress = Signal(int)
+    status_text = Signal(str)
     finished_payload = Signal(str)
     failed = Signal(str)
 
@@ -130,7 +132,9 @@ class _UpdateDownloadThread(QThread):
                 zip_path,
                 progress_cb=self.progress.emit,
             )
+            self.status_text.emit(f"Entpacke Update {self._release.tag_name}...")
             payload_dir = extract_update_zip(zip_path, extract_dir)
+            zip_path.unlink(missing_ok=True)
             self.finished_payload.emit(str(payload_dir))
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -908,9 +912,14 @@ class MainWindow(QMainWindow):
 
         self._update_dl_thread = _UpdateDownloadThread(release)
         self._update_dl_thread.progress.connect(self._on_update_download_progress)
+        self._update_dl_thread.status_text.connect(self._on_update_status_message)
         self._update_dl_thread.finished_payload.connect(self._on_update_download_done)
         self._update_dl_thread.failed.connect(self._on_update_download_failed)
         self._update_dl_thread.start()
+
+    def _on_update_status_message(self, msg: str) -> None:
+        self._update_banner_lbl.setText(msg)
+        self._update_status_lbl.setText(msg)
 
     def _on_update_download_progress(self, pct: int) -> None:
         tag = self._available_release.tag_name if self._available_release else ""
@@ -919,7 +928,19 @@ class MainWindow(QMainWindow):
         self._update_status_lbl.setText(msg)
 
     def _on_update_download_done(self, payload_dir_str: str) -> None:
+        if self._update_dl_thread is not None and self._update_dl_thread.isRunning():
+            self._update_dl_thread.wait(3000)
+
         install_dir = Path(sys.executable).resolve().parent
+        if not can_write_install_dir(install_dir):
+            self._on_update_download_failed(
+                f"Keine Schreibrechte in {install_dir}. Bitte ZIP manuell von GitHub laden."
+            )
+            self._on_open_release_page()
+            return
+
+        self._on_update_status_message("Installiere Update & starte neu...")
+        QApplication.processEvents()
         try:
             launch_windows_self_update(Path(payload_dir_str), install_dir, os.getpid())
         except Exception as exc:
@@ -1110,9 +1131,12 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def quit_application(self) -> None:
-        """Cleanly shut down monitor, overlays, tray, and exit."""
+        """Cleanly shut down monitor, background threads, overlays, tray, and exit."""
         self._quitting = True
         self.monitor.shutdown()
+        for thread in (self._test_thread, self._update_check_thread, self._update_dl_thread):
+            if thread is not None and thread.isRunning():
+                thread.wait(3000)
         self.countdown_overlay.hide()
         self.eye_overlay.hide()
         self._tray.hide()

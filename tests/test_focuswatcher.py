@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -31,9 +33,11 @@ from focuswatcher.ui.changelog_dialog import ChangelogDialog  # noqa: E402
 from focuswatcher.ui.eye_overlay import EyeOverlayWindow  # noqa: E402
 from focuswatcher.ui.resources import EYE_STATE_COLORS  # noqa: E402
 from focuswatcher.updater import (  # noqa: E402
+    can_write_install_dir,
     check_for_update,
     extract_update_zip,
     is_newer_version,
+    launch_windows_self_update,
     parse_version,
 )
 from focuswatcher.window_closer import CloseResult, close_target  # noqa: E402
@@ -559,11 +563,12 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.2.4")
+        self.assertEqual(APP_VERSION, "1.2.5")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.2.4")
+        self.assertEqual(versions[0], "1.2.5")
+        self.assertIn("1.2.4", versions)
         self.assertIn("1.2.3", versions)
         self.assertIn("1.2.2", versions)
         self.assertIn("1.2.1", versions)
@@ -651,6 +656,43 @@ class FocusWatcherTests(unittest.TestCase):
             eye.step_animation(0.05)  # 1.20s total
         self.assertLess(eye._lid_open, 0.02)
         eye.close()
+
+    def test_windows_self_update_script_replaces_files_safely(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "FocusWatcher Übung"
+            install_dir = base / "install"
+            payload_dir = base / "extracted" / "FocusWatcher"
+            (install_dir / "_internal").mkdir(parents=True, exist_ok=True)
+            (payload_dir / "_internal").mkdir(parents=True, exist_ok=True)
+
+            self.assertTrue(can_write_install_dir(install_dir))
+
+            (install_dir / "FocusWatcher.exe").write_bytes(b"old-1.1.0")
+            (install_dir / "_internal" / "old.dll").write_bytes(b"stale")
+            (install_dir / "wichtige_notiz.txt").write_text("keep me", encoding="utf-8")
+
+            (payload_dir / "FocusWatcher.exe").write_bytes(b"new-1.2.5")
+            (payload_dir / "LIESMICH.txt").write_text("v1.2.5", encoding="utf-8")
+            (payload_dir / "_internal" / "new.dll").write_bytes(b"fresh")
+
+            dummy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.8)"])
+            launch_windows_self_update(payload_dir, install_dir, dummy.pid, relaunch=False)
+
+            deadline = time.monotonic() + 12.0
+            updated = False
+            while time.monotonic() < deadline:
+                if (install_dir / "FocusWatcher.exe").read_bytes() == b"new-1.2.5" and not (
+                    base / "extracted"
+                ).exists():
+                    updated = True
+                    break
+                time.sleep(0.15)
+
+            dummy.wait(timeout=5)
+            self.assertTrue(updated, "PowerShell self-updater did not swap FocusWatcher.exe in time")
+            self.assertTrue((install_dir / "_internal" / "new.dll").is_file())
+            self.assertFalse((install_dir / "_internal" / "old.dll").exists())
+            self.assertEqual((install_dir / "wichtige_notiz.txt").read_text(encoding="utf-8"), "keep me")
 
     def test_evaluate_screenshot_proof_multimodal_payload(self) -> None:
         snap = WindowSnapshot(
