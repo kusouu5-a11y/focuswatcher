@@ -559,11 +559,12 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.2.3")
+        self.assertEqual(APP_VERSION, "1.2.4")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.2.3")
+        self.assertEqual(versions[0], "1.2.4")
+        self.assertIn("1.2.3", versions)
         self.assertIn("1.2.2", versions)
         self.assertIn("1.2.1", versions)
         self.assertIn("1.2.0", versions)
@@ -623,7 +624,7 @@ class FocusWatcherTests(unittest.TestCase):
         self.assertLess(eye._spinner_alpha, 0.05)
         self.assertEqual(eye._effective_visual_state(), "FOCUSED")
 
-        # WARNING -> red '!' pupil activates and triggers intense whole-badge twitch/glitch bursts.
+        # WARNING -> red '!' pupil activates with crisp twitch + shockwave ring.
         eye.set_status("WARNING", "Ablenkung!")
         max_glitch = 0.0
         max_jitter = 0.0
@@ -632,8 +633,9 @@ class FocusWatcherTests(unittest.TestCase):
             max_glitch = max(max_glitch, eye._glitch_strength)
             max_jitter = max(max_jitter, abs(eye._jitter_x))
         self.assertGreater(eye._alert_alpha, 0.85)
-        self.assertGreater(max_glitch, 0.65)
-        self.assertGreaterEqual(max_jitter, 2.5)
+        self.assertGreater(max_glitch, 0.40)
+        self.assertGreaterEqual(max_jitter, 1.5)
+        self.assertGreater(eye._shockwave_phase, 0.0)
 
         # Back to IDLE -> blinks briefly (~0.1s) then closes slowly (~0.97s total).
         eye.set_status("IDLE", "Inaktiv")

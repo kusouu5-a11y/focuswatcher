@@ -85,7 +85,8 @@ class EyeOverlayWindow(QWidget):
         self._jitter_y = 0.0
         self._glitch_strength = 0.0
         self._glitch_seed = 1
-        self._glitch_cooldown = 0.12
+        self._shockwave_phase = 0.0
+        self._glitch_cooldown = 0.25
         self._glitch_burst_left = 0.0
         self._rng = random.Random(42)
 
@@ -199,8 +200,9 @@ class EyeOverlayWindow(QWidget):
             self._sleep_elapsed = 0.0
 
         if state == "WARNING" and prev_state != "WARNING":
-            self._glitch_cooldown = 0.08
-            self._glitch_burst_left = 0.16
+            self._glitch_cooldown = 0.20
+            self._glitch_burst_left = 0.12
+            self._shockwave_phase = 0.0
 
         tip = f"FocusWatcher ({state})"
         if detail:
@@ -231,25 +233,26 @@ class EyeOverlayWindow(QWidget):
         if self._spinner_alpha > 0.01:
             self._spinner_angle = (self._spinner_angle + 5.2 * dt) % (2.0 * math.pi)
 
-        # Red '!' pupil + aggressive whole-badge twitch & horizontal-slice glitch during WARNING.
+        # Red '!' pupil + snappy whole-badge twitch & radar shockwave ring during WARNING.
         target_alert = 1.0 if vis_state == "WARNING" else 0.0
         self._alert_alpha = _lerp(self._alert_alpha, target_alert, min(1.0, dt * 10.0))
         if vis_state == "WARNING":
-            self._glitch_seed = (self._glitch_seed + 1) % 10000
+            self._shockwave_phase = (self._shockwave_phase + dt / 0.85) % 1.0
             if self._glitch_burst_left > 0.0:
                 self._glitch_burst_left = max(0.0, self._glitch_burst_left - dt)
-                self._jitter_x = self._rng.uniform(-7.0, 7.0)
-                self._jitter_y = self._rng.uniform(-4.2, 4.2)
-                self._glitch_strength = self._rng.uniform(0.70, 1.0)
+                self._jitter_x = self._rng.uniform(-3.8, 3.8)
+                self._jitter_y = self._rng.uniform(-2.0, 2.0)
+                self._glitch_strength = self._rng.uniform(0.45, 0.85)
             else:
                 self._glitch_cooldown -= dt
-                self._jitter_x = self._rng.uniform(-1.8, 1.8)
-                self._jitter_y = self._rng.uniform(-1.0, 1.0)
-                self._glitch_strength = _lerp(self._glitch_strength, 0.15, min(1.0, dt * 14.0))
+                self._jitter_x = _lerp(self._jitter_x, self._rng.uniform(-0.5, 0.5), min(1.0, dt * 18.0))
+                self._jitter_y = _lerp(self._jitter_y, self._rng.uniform(-0.3, 0.3), min(1.0, dt * 18.0))
+                self._glitch_strength = _lerp(self._glitch_strength, 0.0, min(1.0, dt * 20.0))
                 if self._glitch_cooldown <= 0.0:
-                    self._glitch_burst_left = self._rng.uniform(0.09, 0.18)
-                    self._glitch_cooldown = self._rng.uniform(0.10, 0.28)
+                    self._glitch_burst_left = self._rng.uniform(0.08, 0.13)
+                    self._glitch_cooldown = self._rng.uniform(0.32, 0.60)
         else:
+            self._shockwave_phase = 0.0
             self._jitter_x = _lerp(self._jitter_x, 0.0, min(1.0, dt * 18.0))
             self._jitter_y = _lerp(self._jitter_y, 0.0, min(1.0, dt * 18.0))
             self._glitch_strength = _lerp(self._glitch_strength, 0.0, min(1.0, dt * 18.0))
@@ -334,6 +337,7 @@ class EyeOverlayWindow(QWidget):
                 jitter_y=self._jitter_y,
                 glitch_strength=self._glitch_strength,
                 glitch_seed=self._glitch_seed,
+                shockwave=self._shockwave_phase,
                 accent_override=self._current_color,
             )
         finally:

@@ -134,15 +134,15 @@ def _render_preview(out_dir: str) -> int:
     anim_painter = QPainter(anim_sheet)
     try:
         frames = [
-            ("IDLE", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("FOCUSED", 0.45, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("FOCUSED", 0.14, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("FOCUSED", 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("CHECKING", 1.0, 1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("WARNING", 1.0, 0.0, 0.0, 0.70, 1.0, 0.0, 0.0, 0.0),
-            ("WARNING", 1.0, 0.0, 0.0, 0.55, 1.0, 5.2, -2.5, 0.95),
+            ("IDLE", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("FOCUSED", 0.45, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("FOCUSED", 0.14, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("FOCUSED", 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("CHECKING", 1.0, 1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("WARNING", 1.0, 0.0, 0.0, 0.70, 1.0, 0.0, 0.0, 0.0, 0.25),
+            ("WARNING", 1.0, 0.0, 0.0, 0.55, 1.0, 3.2, -1.5, 0.75, 0.58),
         ]
-        for idx, (st, lid, sp_alpha, sp_angle, ratio, al_alpha, jx, jy, gl) in enumerate(frames):
+        for idx, (st, lid, sp_alpha, sp_angle, ratio, al_alpha, jx, jy, gl, sw) in enumerate(frames):
             cell_rect = QRectF(10 + idx * 92, 16, 92, 96)
             badge_rect = QRectF(20 + idx * 92, 28, 72, 72)
             paint_eye_glitched(
@@ -160,6 +160,7 @@ def _render_preview(out_dir: str) -> int:
                 jitter_y=jy,
                 glitch_strength=gl,
                 glitch_seed=77,
+                shockwave=sw,
             )
     finally:
         anim_painter.end()

@@ -2,6 +2,9 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.2.4 (2026-12-13) – Sauberer Schockwellen-Alarm statt Glitch-Slices
+- Chaotische Glitch-Slices entfernt: Stattdessen zuckt das ganze Auge knackig mit dezentem Echo, leuchtendem rotem Ausrufezeichen (`!`) und einem pulsierenden roten Alarm-Ring.
+
 ## v1.2.3 (2026-12-13) – Gezieltes Blinzeln & optionale gelbe Prüf-Phase
 - Zwischendurch-Blinzeln entfernt: Das Auge blinzelt jetzt nur noch beim Start, beim Beenden (vor dem langsamen Schließen) und wenn man direkt darauf klickt.
 - Neue Einstellung unter Grünes Auge Overlay: „Gelbe Prüf-Phase am Auge anzeigen“ – deaktiviert bleibt das Auge durchgehend ruhig grün, während die KI trotzdem normal im Hintergrund prüft.

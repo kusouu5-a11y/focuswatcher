@@ -17,6 +17,14 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.2.4",
+        date="2026-12-13",
+        title="Sauberer Schockwellen-Alarm statt Glitch-Slices",
+        changes=(
+            "Chaotische Glitch-Slices entfernt: Stattdessen zuckt das ganze Auge knackig mit dezentem Echo, leuchtendem rotem Ausrufezeichen (!) und einem pulsierenden roten Alarm-Ring.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.2.3",
         date="2026-12-13",
         title="Gezieltes Blinzeln & optionale gelbe Prüf-Phase",
