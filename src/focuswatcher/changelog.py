@@ -1,0 +1,65 @@
+"""Transparent version changelog bundled with FocusWatcher."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ChangelogEntry:
+    """Structured release notes for one FocusWatcher version."""
+
+    version: str
+    date: str
+    title: str
+    changes: tuple[str, ...]
+
+
+CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
+    ChangelogEntry(
+        version="1.1.0",
+        date="2026-12-13",
+        title="Auto-Updater, In-App-Changelog & Screenshot-Beweis",
+        changes=(
+            "GitHub Auto-Updater (kusouu5-a11y/focuswatcher): Prüft beim Start automatisch auf neue Releases, lädt FocusWatcher-Windows.zip herunter, ersetzt die App-Dateien und startet neu (API-Key & Einstellungen bleiben erhalten).",
+            "Transparenter In-App-Changelog direkt über die Versions-Pille oben links sowie unter Einstellungen -> Updates.",
+            "Zweistufiges „Passt zum Ziel“: Statt Blind-Erlaubnis öffnet sich die Wahl zwischen KI-Screenshot-Beweis (einmaliges RAM-JPEG an Gemini 4 Hydrogen, nicht auf Platte gespeichert) und „Tab schließen“.",
+            "Discord (Discord.exe) und Spotify (Spotify.exe) werden standardmäßig ignoriert.",
+            "Browser-Tab-Erkennung repariert: Native UIA-Suche liest echte Tab-Anzahl und Adressleiste in Chrome/Edge aus, sodass wieder gezielt nur der aktive Tab (Ctrl+W) statt das ganze Fenster minimiert wird.",
+            "Edge-TTS Standardstimme auf de-DE-KillianNeural umgestellt, Standardlautstärke auf 30 % (inkl. Lautstärke-Slider), Sprechtempo auf 1,25× (+25 %) und Schalter zum Ausschalten der Sprachausgabe.",
+            "Snooze-Funktion entfernt, um Ablenkungs-Schlupflöcher zu schließen.",
+        ),
+    ),
+    ChangelogEntry(
+        version="1.0.1",
+        date="2026-12-13",
+        title="Gemini 4 Hydrogen, Impeccable Design & Zentrales Auge",
+        changes=(
+            "Standardmodell auf Gemini 4 Hydrogen (gemini-4-hydrogen) mit niedrigem Thinking-Level (thinkingLevel: low) für schnelle Tab-Prüfung umgestellt.",
+            "Komplettes UI-Redesign nach Impeccable-Prinzipien: Warm-Obsidian-Farbpalette, 1px Hairlines, Segmented Switcher (Fokus | Einstellungen), einheitlicher Telemetry-Strip und schlanke 4px Countdown-Leiste.",
+            "Permanentes grünes Auge von oben links nach oben in die Mitte verschoben, Standardgröße auf 72 px erhöht, Größe live per Slider (44–120 px) einstellbar und Aus-Schalter entfernt.",
+        ),
+    ),
+    ChangelogEntry(
+        version="1.0.0",
+        date="2026-12-13",
+        title="Erstveröffentlichung FocusWatcher",
+        changes=(
+            "Zielbasierte Echtzeit-Überwachung aktiver Windows-Fenster und Browser-Tabs (ohne Chrome-Erweiterung und ohne laufende Screenshots).",
+            "Reine Cloud-KI-Bewertung ohne starren Offline-Keyword-Fallback; konkrete deutsche Warnansagen via Edge-TTS.",
+            "6-Sekunden Tab-Wechsel-Puffer, Session-Cache und 30-Sekunden Auto-Close-Countdown mit Letzter-Tab-Schutz und Editor-Minimierung (Word, VS Code).",
+            "Verpackt als portable Windows-.exe mit System-Tray, Live-Statistik und Kollegen-ZIP.",
+        ),
+    ),
+)
+
+
+def format_changelog_markdown() -> str:
+    """Render CHANGELOG_ENTRIES as Markdown for CHANGELOG.md."""
+    lines = ["# Changelog", "", "Alle Änderungen an **FocusWatcher** im Überblick:", ""]
+    for entry in CHANGELOG_ENTRIES:
+        lines.append(f"## v{entry.version} ({entry.date}) – {entry.title}")
+        for item in entry.changes:
+            lines.append(f"- {item}")
+        lines.append("")
+    return "\n".join(lines)

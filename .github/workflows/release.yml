@@ -1,0 +1,41 @@
+name: Release FocusWatcher Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run unit tests (excluding live TTS network test)
+        run: |
+          python -c "import unittest, sys; loader = unittest.TestLoader(); suite = loader.discover('tests'); filtered = unittest.TestSuite([t for g in suite for c in g for t in c if 'real_edge_tts' not in t.id()]); res = unittest.TextTestRunner(verbosity=2).run(filtered); sys.exit(0 if res.wasSuccessful() else 1)"
+
+      - name: Build FocusWatcher.exe and FocusWatcher-Windows.zip
+        run: |
+          python build.py
+          .\dist\FocusWatcher\FocusWatcher.exe --smoke-test
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/FocusWatcher-Windows.zip
+          generate_release_notes: true

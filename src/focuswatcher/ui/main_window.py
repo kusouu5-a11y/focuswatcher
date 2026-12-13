@@ -1,0 +1,1091 @@
+"""Main application window, settings view, and system tray integration."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import webbrowser
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QCloseEvent, QColor
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QSpinBox,
+    QStackedWidget,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+
+from focuswatcher import APP_NAME, APP_VERSION
+from focuswatcher.ai_judge import test_connection
+from focuswatcher.config import GERMAN_VOICES, GITHUB_REPO, AppConfig
+from focuswatcher.monitor import FocusMonitor
+from focuswatcher.screenshot import capture_window_jpeg
+from focuswatcher.updater import (
+    ReleaseInfo,
+    UpdateCheckResult,
+    check_for_update,
+    download_update_zip,
+    extract_update_zip,
+    launch_windows_self_update,
+)
+from focuswatcher.ui.changelog_dialog import ChangelogDialog
+from focuswatcher.ui.countdown_overlay import CountdownOverlay
+from focuswatcher.ui.eye_overlay import EyeOverlayWindow
+from focuswatcher.ui.resources import create_app_icon, render_eye_pixmap
+from focuswatcher.ui.theme import (
+    ACCENT_AMBER,
+    ACCENT_DANGER,
+    ACCENT_EMERALD,
+    ACCENT_INFO,
+    AMBER_BORDER,
+    AMBER_SURFACE,
+    AMBER_TEXT,
+    BG_ELEVATED,
+    BORDER_HAIRLINE,
+    DANGER_BORDER,
+    DANGER_SURFACE,
+    FONT_MONO,
+    SLATE_MOSS,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    build_stylesheet,
+)
+
+_STATE_BADGES: dict[str, tuple[str, str, str, str]] = {
+    "IDLE": ("Inaktiv", BG_ELEVATED, BORDER_HAIRLINE, TEXT_SECONDARY),
+    "FOCUSED": ("Im Fokus", "#122B22", "#1F5C44", ACCENT_EMERALD),
+    "DEBOUNCING": ("Tab-Puffer", AMBER_SURFACE, AMBER_BORDER, ACCENT_AMBER),
+    "CHECKING": ("KI prüft", AMBER_SURFACE, AMBER_BORDER, ACCENT_AMBER),
+    "WARNING": ("Ablenkung", DANGER_SURFACE, DANGER_BORDER, ACCENT_DANGER),
+    "PAUSED": ("Pausiert", BG_ELEVATED, BORDER_HAIRLINE, SLATE_MOSS),
+    "ERROR": ("KI-Fehler", DANGER_SURFACE, DANGER_BORDER, "#FB923C"),
+}
+
+
+class _ConnectionTestThread(QThread):
+    finished_result = Signal(bool, str)
+
+    def __init__(self, config: AppConfig) -> None:
+        super().__init__()
+        self._config = config
+
+    def run(self) -> None:
+        ok, msg = test_connection(self._config)
+        self.finished_result.emit(ok, msg)
+
+
+class _UpdateCheckThread(QThread):
+    finished_check = Signal(object, bool)
+
+    def __init__(self, manual: bool) -> None:
+        super().__init__()
+        self._manual = manual
+
+    def run(self) -> None:
+        res = check_for_update()
+        self.finished_check.emit(res, self._manual)
+
+
+class _UpdateDownloadThread(QThread):
+    progress = Signal(int)
+    finished_payload = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, release: ReleaseInfo) -> None:
+        super().__init__()
+        self._release = release
+
+    def run(self) -> None:
+        work_dir = Path(tempfile.gettempdir()) / "FocusWatcher_Update"
+        zip_path = work_dir / (self._release.asset_name or "FocusWatcher-Windows.zip")
+        extract_dir = work_dir / "extracted"
+        try:
+            download_update_zip(
+                self._release.download_url,
+                zip_path,
+                progress_cb=self.progress.emit,
+            )
+            payload_dir = extract_update_zip(zip_path, extract_dir)
+            self.finished_payload.emit(str(payload_dir))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class MainWindow(QMainWindow):
+    """Primary Impeccable control window for FocusWatcher."""
+
+    def __init__(
+        self,
+        config: AppConfig,
+        monitor: FocusMonitor,
+        eye_overlay: EyeOverlayWindow,
+        countdown_overlay: CountdownOverlay,
+        show_eye: bool = True,
+        check_updates_on_start: bool = True,
+    ) -> None:
+        super().__init__()
+        self.config = config
+        self.monitor = monitor
+        self.eye_overlay = eye_overlay
+        self.countdown_overlay = countdown_overlay
+        self._quitting = False
+        self._test_thread: Optional[_ConnectionTestThread] = None
+        self._update_check_thread: Optional[_UpdateCheckThread] = None
+        self._update_dl_thread: Optional[_UpdateDownloadThread] = None
+        self._available_release: Optional[ReleaseInfo] = None
+
+        self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
+        self.setMinimumSize(720, 680)
+        self.resize(760, 720)
+        self.setStyleSheet(build_stylesheet())
+
+        icon = create_app_icon("FOCUSED")
+        self.setWindowIcon(icon)
+
+        root = QWidget()
+        root.setObjectName("RootWidget")
+        self.setCentralWidget(root)
+        main_layout = QVBoxLayout(root)
+        main_layout.setContentsMargins(22, 18, 22, 18)
+        main_layout.setSpacing(14)
+
+        main_layout.addLayout(self._build_header_bar())
+        main_layout.addWidget(self._make_hairline())
+
+        self._stack = QStackedWidget()
+        main_layout.addWidget(self._stack, 1)
+
+        self._stack.addWidget(self._build_focus_view())
+        self._stack.addWidget(self._build_settings_view())
+
+        self._setup_tray(icon)
+        self._wire_signals()
+        self._refresh_api_banner()
+        self._on_state_changed("IDLE", "Bereit für dein Fokus-Ziel.")
+
+        if show_eye:
+            self.eye_overlay.show()
+        if check_updates_on_start and self.config.auto_check_updates:
+            QTimer.singleShot(1200, lambda: self._start_update_check(manual=False))
+
+    def _make_hairline(self) -> QFrame:
+        line = QFrame()
+        line.setObjectName("HairlineDivider")
+        return line
+
+    def _make_vertical_divider(self) -> QFrame:
+        line = QFrame()
+        line.setObjectName("VerticalDivider")
+        return line
+
+    def _build_header_bar(self) -> QHBoxLayout:
+        header = QHBoxLayout()
+        header.setSpacing(10)
+
+        emblem = QLabel()
+        emblem.setPixmap(render_eye_pixmap(30, "FOCUSED"))
+        emblem.setFixedSize(30, 30)
+        header.addWidget(emblem)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(0)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
+        title_lbl = QLabel(APP_NAME)
+        title_lbl.setStyleSheet(f"font-size: 18px; font-weight: 700; color: {TEXT_PRIMARY};")
+        ver_btn = QPushButton(f"v{APP_VERSION}")
+        ver_btn.setToolTip("Changelog & Versionsverlauf öffnen")
+        ver_btn.setCursor(Qt.PointingHandCursor)
+        ver_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {BG_ELEVATED}; color: {ACCENT_EMERALD}; "
+            f"border: 1px solid {BORDER_HAIRLINE}; border-radius: 7px; "
+            f"padding: 2px 8px; min-height: 16px; font-family: {FONT_MONO}; font-size: 11px; font-weight: 700; }}"
+            f"QPushButton:hover {{ border-color: {ACCENT_EMERALD}; }}"
+        )
+        ver_btn.clicked.connect(self._open_changelog)
+        title_row.addWidget(title_lbl)
+        title_row.addWidget(ver_btn)
+        title_row.addStretch(1)
+        title_col.addLayout(title_row)
+
+        sub_lbl = QLabel("KI-Fokus-Assistent · Gemini 4 Hydrogen")
+        sub_lbl.setStyleSheet(f"font-size: 11.5px; color: {TEXT_SECONDARY};")
+        title_col.addWidget(sub_lbl)
+        header.addLayout(title_col)
+
+        header.addStretch(1)
+
+        self._state_badge = QLabel("Inaktiv")
+        header.addWidget(self._state_badge)
+
+        nav_frame = QFrame()
+        nav_frame.setObjectName("SegmentedSwitch")
+        nav_layout = QHBoxLayout(nav_frame)
+        nav_layout.setContentsMargins(3, 3, 3, 3)
+        nav_layout.setSpacing(3)
+
+        self._nav_group = QButtonGroup(self)
+        self._nav_group.setExclusive(True)
+
+        self._nav_focus_btn = QPushButton("Fokus")
+        self._nav_focus_btn.setProperty("class", "NavSegment")
+        self._nav_focus_btn.setCheckable(True)
+        self._nav_focus_btn.setChecked(True)
+        self._nav_focus_btn.clicked.connect(lambda: self.switch_tab(0))
+
+        self._nav_settings_btn = QPushButton("Einstellungen")
+        self._nav_settings_btn.setProperty("class", "NavSegment")
+        self._nav_settings_btn.setCheckable(True)
+        self._nav_settings_btn.clicked.connect(lambda: self.switch_tab(1))
+
+        self._nav_group.addButton(self._nav_focus_btn, 0)
+        self._nav_group.addButton(self._nav_settings_btn, 1)
+        nav_layout.addWidget(self._nav_focus_btn)
+        nav_layout.addWidget(self._nav_settings_btn)
+        header.addWidget(nav_frame)
+
+        return header
+
+    def switch_tab(self, index: int) -> None:
+        """Switch between Fokus (0) and Einstellungen (1) views."""
+        self._stack.setCurrentIndex(index)
+        self._nav_focus_btn.setChecked(index == 0)
+        self._nav_settings_btn.setChecked(index == 1)
+
+    def _build_focus_view(self) -> QWidget:
+        view = QWidget()
+        layout = QVBoxLayout(view)
+        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setSpacing(16)
+
+        # Conditional update banner (hidden unless a newer GitHub release is found).
+        self._update_banner = QFrame()
+        self._update_banner.setStyleSheet(
+            "background-color: #122B22; border: 1px solid #1F5C44; border-radius: 10px;"
+        )
+        upd_layout = QHBoxLayout(self._update_banner)
+        upd_layout.setContentsMargins(14, 10, 14, 10)
+        upd_layout.setSpacing(8)
+        self._update_banner_lbl = QLabel("")
+        self._update_banner_lbl.setStyleSheet(
+            f"color: {ACCENT_EMERALD}; font-weight: 600; font-size: 13px;"
+        )
+        self._update_banner_install_btn = QPushButton("Jetzt installieren")
+        self._update_banner_install_btn.setObjectName("PrimaryBtn")
+        self._update_banner_install_btn.clicked.connect(self._on_install_update)
+        self._update_banner_github_btn = QPushButton("GitHub")
+        self._update_banner_github_btn.clicked.connect(self._on_open_release_page)
+        upd_layout.addWidget(self._update_banner_lbl, 1)
+        upd_layout.addWidget(self._update_banner_install_btn)
+        upd_layout.addWidget(self._update_banner_github_btn)
+        self._update_banner.hide()
+        layout.addWidget(self._update_banner)
+
+        # Conditional setup banner if API key is missing.
+        self._api_banner = QFrame()
+        self._api_banner.setStyleSheet(
+            f"background-color: {AMBER_SURFACE}; border: 1px solid {AMBER_BORDER}; border-radius: 10px;"
+        )
+        banner_layout = QHBoxLayout(self._api_banner)
+        banner_layout.setContentsMargins(14, 10, 14, 10)
+        banner_lbl = QLabel("Setup nötig: Hinterlege zuerst deinen Gemini API-Key in den Einstellungen.")
+        banner_lbl.setStyleSheet(f"color: {AMBER_TEXT}; font-weight: 600; font-size: 13px;")
+        banner_btn = QPushButton("API-Key eintragen")
+        banner_btn.clicked.connect(lambda: self.switch_tab(1))
+        banner_layout.addWidget(banner_lbl)
+        banner_layout.addStretch(1)
+        banner_layout.addWidget(banner_btn)
+        layout.addWidget(self._api_banner)
+
+        # Hero goal entry section (flat on canvas, no enclosing card clutter).
+        goal_section = QVBoxLayout()
+        goal_section.setSpacing(7)
+        goal_overline = QLabel("FOKUS-ZIEL")
+        goal_overline.setProperty("class", "Overline")
+        goal_section.addWidget(goal_overline)
+
+        input_row = QHBoxLayout()
+        input_row.setSpacing(10)
+        self._goal_input = QLineEdit()
+        self._goal_input.setObjectName("GoalInput")
+        self._goal_input.setPlaceholderText("z.B. Mathe lernen, Steuererklärung machen, Hausarbeit schreiben...")
+        self._goal_input.setText(self.config.last_goal)
+        self._goal_input.returnPressed.connect(self._on_start_or_stop)
+        input_row.addWidget(self._goal_input, 1)
+
+        self._start_btn = QPushButton("Fokus starten")
+        self._start_btn.setObjectName("PrimaryBtn")
+        self._start_btn.clicked.connect(self._on_start_or_stop)
+        input_row.addWidget(self._start_btn)
+
+        self._pause_btn = QPushButton("Pausieren")
+        self._pause_btn.setEnabled(False)
+        self._pause_btn.clicked.connect(self.monitor.toggle_pause)
+        input_row.addWidget(self._pause_btn)
+        goal_section.addLayout(input_row)
+        layout.addLayout(goal_section)
+
+        # Live Context Strip.
+        context_panel = QFrame()
+        context_panel.setProperty("class", "SurfacePanel")
+        ctx_layout = QVBoxLayout(context_panel)
+        ctx_layout.setContentsMargins(16, 13, 16, 13)
+        ctx_layout.setSpacing(6)
+
+        ctx_top = QHBoxLayout()
+        ctx_overline = QLabel("AKTIVER KONTEXT")
+        ctx_overline.setProperty("class", "Overline")
+        ctx_top.addWidget(ctx_overline)
+        ctx_top.addStretch(1)
+
+        self._process_chip = QLabel("Kein Fenster")
+        self._process_chip.setStyleSheet(
+            f"background-color: {BG_ELEVATED}; color: {TEXT_SECONDARY}; "
+            f"border: 1px solid {BORDER_HAIRLINE}; border-radius: 6px; "
+            f"padding: 2px 8px; font-family: {FONT_MONO}; font-size: 11.5px;"
+        )
+        ctx_top.addWidget(self._process_chip)
+        ctx_layout.addLayout(ctx_top)
+
+        self._state_detail_lbl = QLabel("Bereit für dein Fokus-Ziel.")
+        self._state_detail_lbl.setWordWrap(True)
+        self._state_detail_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 500;")
+        ctx_layout.addWidget(self._state_detail_lbl)
+
+        self._active_window_lbl = QLabel("Warte auf aktive Fokus-Session.")
+        self._active_window_lbl.setWordWrap(True)
+        self._active_window_lbl.setStyleSheet(
+            f"color: {TEXT_SECONDARY}; font-family: {FONT_MONO}; font-size: 12px;"
+        )
+        ctx_layout.addWidget(self._active_window_lbl)
+        layout.addWidget(context_panel)
+
+        # Unified Telemetry Strip (no 4 identical metric boxes).
+        telemetry = QFrame()
+        telemetry.setProperty("class", "SurfacePanel")
+        tel_layout = QHBoxLayout(telemetry)
+        tel_layout.setContentsMargins(18, 12, 18, 12)
+        tel_layout.setSpacing(16)
+
+        self._stat_focus_val = self._add_telemetry_cell(
+            tel_layout, "FOKUSZEIT", "00:00", ACCENT_EMERALD, hero=True
+        )
+        tel_layout.addWidget(self._make_vertical_divider())
+        self._stat_dist_val = self._add_telemetry_cell(
+            tel_layout, "ABLENKUNGEN", "0", ACCENT_AMBER
+        )
+        tel_layout.addWidget(self._make_vertical_divider())
+        self._stat_self_val = self._add_telemetry_cell(
+            tel_layout, "SELBST KORRIGIERT", "0", ACCENT_INFO
+        )
+        tel_layout.addWidget(self._make_vertical_divider())
+        self._stat_close_val = self._add_telemetry_cell(
+            tel_layout, "AUTO-GESCHLOSSEN", "0", ACCENT_DANGER
+        )
+        layout.addWidget(telemetry)
+
+        # Activity feed.
+        feed_header = QHBoxLayout()
+        feed_lbl = QLabel("AKTIVITÄTSPROTOKOLL")
+        feed_lbl.setProperty("class", "Overline")
+        feed_header.addWidget(feed_lbl)
+        feed_header.addStretch(1)
+
+        reset_overrides_btn = QPushButton("Session-Erlaubnisse zurücksetzen")
+        reset_overrides_btn.setObjectName("GhostBtn")
+        reset_overrides_btn.clicked.connect(self.monitor.clear_session_overrides)
+        feed_header.addWidget(reset_overrides_btn)
+        layout.addLayout(feed_header)
+
+        self._log_list = QListWidget()
+        layout.addWidget(self._log_list, 1)
+
+        return view
+
+    def _add_telemetry_cell(
+        self,
+        parent_layout: QHBoxLayout,
+        label: str,
+        initial: str,
+        color: str,
+        hero: bool = False,
+    ) -> QLabel:
+        col = QVBoxLayout()
+        col.setSpacing(3)
+        lbl = QLabel(label)
+        lbl.setProperty("class", "Overline")
+        val = QLabel(initial)
+        size_px = "23px" if hero else "19px"
+        val.setStyleSheet(
+            f"font-family: {FONT_MONO}; font-size: {size_px}; font-weight: 700; color: {color};"
+        )
+        col.addWidget(lbl)
+        col.addWidget(val)
+        parent_layout.addLayout(col, 1 if hero else 1)
+        return val
+
+    def _build_settings_view(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(2, 4, 8, 8)
+        layout.setSpacing(18)
+
+        # Section 1: AI Configuration.
+        layout.addWidget(self._section_title("KI-KONFIGURATION"))
+        ai_grid = QGridLayout()
+        ai_grid.setHorizontalSpacing(14)
+        ai_grid.setVerticalSpacing(10)
+        ai_grid.setColumnStretch(1, 1)
+
+        ai_grid.addWidget(self._field_label("KI-Anbieter"), 0, 0)
+        self._provider_combo = QComboBox()
+        self._provider_combo.addItem("Google Gemini (Empfohlen · Gemini 4 Hydrogen)", "gemini")
+        self._provider_combo.addItem("OpenAI-kompatibel (OpenAI / Groq / OpenRouter)", "openai_compatible")
+        idx = 0 if self.config.provider != "openai_compatible" else 1
+        self._provider_combo.setCurrentIndex(idx)
+        self._provider_combo.currentIndexChanged.connect(self._on_provider_changed)
+        ai_grid.addWidget(self._provider_combo, 0, 1, 1, 2)
+
+        ai_grid.addWidget(self._field_label("API-Key"), 1, 0)
+        self._api_key_edit = QLineEdit(self.config.api_key)
+        self._api_key_edit.setEchoMode(QLineEdit.Password)
+        self._api_key_edit.setPlaceholderText("Deinen persönlichen API-Key einfügen...")
+        ai_grid.addWidget(self._api_key_edit, 1, 1)
+
+        self._toggle_key_btn = QPushButton("Zeigen")
+        self._toggle_key_btn.setCheckable(True)
+        self._toggle_key_btn.toggled.connect(self._on_toggle_key_visibility)
+        ai_grid.addWidget(self._toggle_key_btn, 1, 2)
+
+        ai_grid.addWidget(self._field_label("Modell"), 2, 0)
+        self._model_edit = QLineEdit(self.config.model)
+        ai_grid.addWidget(self._model_edit, 2, 1, 1, 2)
+
+        self._base_url_lbl = self._field_label("Base-URL")
+        self._base_url_edit = QLineEdit(self.config.base_url)
+        ai_grid.addWidget(self._base_url_lbl, 3, 0)
+        ai_grid.addWidget(self._base_url_edit, 3, 1, 1, 2)
+
+        key_hint = QLabel(
+            "Kostenloser Gemini-Key für dich & Kollegen: "
+            f'<a style="color:{ACCENT_EMERALD}; text-decoration:none;" '
+            'href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>'
+        )
+        key_hint.setOpenExternalLinks(True)
+        key_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px;")
+        ai_grid.addWidget(key_hint, 4, 1)
+
+        self._test_ai_btn = QPushButton("KI-Verbindung testen")
+        self._test_ai_btn.clicked.connect(self._on_test_ai)
+        ai_grid.addWidget(self._test_ai_btn, 4, 2)
+
+        self._test_ai_status = QLabel("")
+        self._test_ai_status.setWordWrap(True)
+        self._test_ai_status.setStyleSheet("font-size: 12.5px;")
+        ai_grid.addWidget(self._test_ai_status, 5, 1, 1, 2)
+        layout.addLayout(ai_grid)
+
+        layout.addWidget(self._make_hairline())
+
+        # Section 2: Voice & Timings.
+        layout.addWidget(self._section_title("SPRACHAUSGABE & TIMING"))
+        beh_grid = QGridLayout()
+        beh_grid.setHorizontalSpacing(14)
+        beh_grid.setVerticalSpacing(10)
+        beh_grid.setColumnStretch(1, 1)
+
+        self._voice_enabled_check = QCheckBox("Sprachausgabe (Edge-TTS, 1,25×) aktivieren")
+        self._voice_enabled_check.setChecked(self.config.voice_enabled)
+        self._voice_enabled_check.toggled.connect(self._on_voice_enabled_toggled)
+        beh_grid.addWidget(self._voice_enabled_check, 0, 0, 1, 3)
+
+        beh_grid.addWidget(self._field_label("Edge-TTS Stimme"), 1, 0)
+        self._voice_combo = QComboBox()
+        for voice_id, label in GERMAN_VOICES:
+            self._voice_combo.addItem(label, voice_id)
+        v_idx = max(0, self._voice_combo.findData(self.config.voice))
+        self._voice_combo.setCurrentIndex(v_idx)
+        beh_grid.addWidget(self._voice_combo, 1, 1)
+
+        self._test_voice_btn = QPushButton("Stimme testen")
+        self._test_voice_btn.clicked.connect(self._on_test_voice)
+        beh_grid.addWidget(self._test_voice_btn, 1, 2)
+
+        beh_grid.addWidget(self._field_label("Lautstärke"), 2, 0)
+        vol_row = QHBoxLayout()
+        vol_row.setSpacing(10)
+        self._volume_slider = QSlider(Qt.Horizontal)
+        self._volume_slider.setRange(5, 100)
+        self._volume_slider.setSingleStep(5)
+        self._volume_slider.setPageStep(10)
+        self._volume_slider.setValue(max(5, min(100, self.config.voice_volume)))
+        self._volume_slider.valueChanged.connect(
+            lambda v: self._volume_lbl.setText(f"{v} %")
+        )
+        self._volume_lbl = QLabel(f"{self._volume_slider.value()} %")
+        self._volume_lbl.setStyleSheet(
+            f"font-family: {FONT_MONO}; color: {TEXT_PRIMARY}; min-width: 46px;"
+        )
+        vol_row.addWidget(self._volume_slider, 1)
+        vol_row.addWidget(self._volume_lbl)
+        beh_grid.addLayout(vol_row, 2, 1)
+
+        beh_grid.addWidget(self._field_label("Tab-Wechsel-Puffer (Sek.)"), 3, 0)
+        self._debounce_spin = QSpinBox()
+        self._debounce_spin.setButtonSymbols(QAbstractSpinBox.PlusMinus)
+        self._debounce_spin.setRange(2, 60)
+        self._debounce_spin.setValue(self.config.debounce_seconds)
+        beh_grid.addWidget(self._debounce_spin, 3, 1)
+
+        beh_grid.addWidget(self._field_label("Auto-Close Countdown (Sek.)"), 4, 0)
+        self._countdown_spin = QSpinBox()
+        self._countdown_spin.setButtonSymbols(QAbstractSpinBox.PlusMinus)
+        self._countdown_spin.setRange(5, 300)
+        self._countdown_spin.setValue(self.config.countdown_seconds)
+        beh_grid.addWidget(self._countdown_spin, 4, 1)
+        layout.addLayout(beh_grid)
+        self._on_voice_enabled_toggled(self._voice_enabled_check.isChecked())
+
+        layout.addWidget(self._make_hairline())
+
+        # Section 3: Permanent Green Eye Overlay.
+        layout.addWidget(self._section_title("GRÜNES AUGE OVERLAY (PERMANENT)"))
+        eye_grid = QGridLayout()
+        eye_grid.setHorizontalSpacing(14)
+        eye_grid.setVerticalSpacing(10)
+        eye_grid.setColumnStretch(1, 1)
+
+        eye_grid.addWidget(self._field_label("Größe"), 0, 0)
+        self._eye_size_slider = QSlider(Qt.Horizontal)
+        self._eye_size_slider.setRange(44, 120)
+        self._eye_size_slider.setSingleStep(2)
+        self._eye_size_slider.setPageStep(8)
+        self._eye_size_slider.setValue(max(44, min(120, self.config.eye_size)))
+        self._eye_size_slider.valueChanged.connect(self._on_eye_size_changed)
+        eye_grid.addWidget(self._eye_size_slider, 0, 1)
+
+        self._eye_size_lbl = QLabel(f"{self._eye_size_slider.value()} px")
+        self._eye_size_lbl.setStyleSheet(
+            f"font-family: {FONT_MONO}; color: {TEXT_PRIMARY}; min-width: 54px;"
+        )
+        eye_grid.addWidget(self._eye_size_lbl, 0, 2)
+
+        reset_eye_btn = QPushButton("Nach oben Mitte zurücksetzen")
+        reset_eye_btn.clicked.connect(self.eye_overlay.reset_top_center)
+        eye_grid.addWidget(reset_eye_btn, 0, 3)
+        layout.addLayout(eye_grid)
+
+        layout.addWidget(self._make_hairline())
+
+        # Section 4: App Rules.
+        layout.addWidget(self._section_title("PROGRAMM-REGELN"))
+        lists_grid = QGridLayout()
+        lists_grid.setHorizontalSpacing(14)
+        lists_grid.setVerticalSpacing(6)
+
+        lists_grid.addWidget(self._field_label("Immer erlaubte Programme (1 pro Zeile)"), 0, 0)
+        lists_grid.addWidget(self._field_label("Geschützte Editoren (nur minimieren)"), 0, 1)
+
+        self._allowed_edit = QPlainTextEdit("\n".join(self.config.always_allowed_apps))
+        self._allowed_edit.setFixedHeight(96)
+        lists_grid.addWidget(self._allowed_edit, 1, 0)
+
+        self._protected_edit = QPlainTextEdit("\n".join(self.config.protected_editors))
+        self._protected_edit.setFixedHeight(96)
+        lists_grid.addWidget(self._protected_edit, 1, 1)
+        layout.addLayout(lists_grid)
+
+        layout.addWidget(self._make_hairline())
+
+        # Section 5: GitHub Updates.
+        layout.addWidget(self._section_title("UPDATES"))
+        upd_grid = QGridLayout()
+        upd_grid.setHorizontalSpacing(14)
+        upd_grid.setVerticalSpacing(8)
+        upd_grid.setColumnStretch(0, 1)
+
+        self._auto_update_check = QCheckBox("Beim Start automatisch nach Updates suchen")
+        self._auto_update_check.setChecked(self.config.auto_check_updates)
+        self._auto_update_check.toggled.connect(self._on_auto_update_toggled)
+        upd_grid.addWidget(self._auto_update_check, 0, 0, 1, 3)
+
+        self._auto_install_check = QCheckBox("Neue Versionen automatisch herunterladen & installieren")
+        self._auto_install_check.setChecked(self.config.auto_install_updates)
+        self._auto_install_check.setEnabled(self.config.auto_check_updates)
+        upd_grid.addWidget(self._auto_install_check, 1, 0, 1, 3)
+
+        repo_lbl = QLabel(
+            f"Aktuelle Version: v{APP_VERSION} · GitHub: "
+            f'<a style="color:{ACCENT_EMERALD}; text-decoration:none;" '
+            f'href="https://github.com/{GITHUB_REPO}/releases">{GITHUB_REPO}</a>'
+        )
+        repo_lbl.setOpenExternalLinks(True)
+        repo_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px;")
+        upd_grid.addWidget(repo_lbl, 2, 0)
+
+        self._check_updates_btn = QPushButton("Nach Updates suchen")
+        self._check_updates_btn.clicked.connect(lambda: self._start_update_check(manual=True))
+        upd_grid.addWidget(self._check_updates_btn, 2, 1)
+
+        changelog_btn = QPushButton("Changelog")
+        changelog_btn.clicked.connect(self._open_changelog)
+        upd_grid.addWidget(changelog_btn, 2, 2)
+
+        self._settings_install_btn = QPushButton("Jetzt installieren")
+        self._settings_install_btn.setObjectName("PrimaryBtn")
+        self._settings_install_btn.hide()
+        self._settings_install_btn.clicked.connect(self._on_install_update)
+        upd_grid.addWidget(self._settings_install_btn, 3, 1, 1, 2)
+
+        self._update_status_lbl = QLabel("")
+        self._update_status_lbl.setWordWrap(True)
+        self._update_status_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px;")
+        upd_grid.addWidget(self._update_status_lbl, 4, 0, 1, 3)
+        layout.addLayout(upd_grid)
+
+        save_row = QHBoxLayout()
+        save_row.addStretch(1)
+        save_btn = QPushButton("Einstellungen speichern")
+        save_btn.setObjectName("PrimaryBtn")
+        save_btn.clicked.connect(self._on_save_settings)
+        save_row.addWidget(save_btn)
+        layout.addLayout(save_row)
+
+        self._on_provider_changed()
+        scroll.setWidget(container)
+        return scroll
+
+    def _section_title(self, text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setProperty("class", "Overline")
+        return lbl
+
+    def _field_label(self, text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setProperty("class", "FieldLabel")
+        return lbl
+
+    def _setup_tray(self, icon) -> None:
+        self._tray = QSystemTrayIcon(icon, self)
+        self._tray.setToolTip(APP_NAME)
+        tray_menu = QMenu(self)
+
+        open_act = tray_menu.addAction("Öffnen")
+        open_act.triggered.connect(self.bring_to_front)
+
+        self._tray_pause_act = tray_menu.addAction("Pausieren")
+        self._tray_pause_act.triggered.connect(self.monitor.toggle_pause)
+
+        tray_menu.addSeparator()
+        quit_act = tray_menu.addAction("Beenden")
+        quit_act.triggered.connect(self.quit_application)
+
+        self._tray.setContextMenu(tray_menu)
+        self._tray.activated.connect(self._on_tray_activated)
+        self._tray.show()
+
+    def _wire_signals(self) -> None:
+        self.monitor.state_changed.connect(self._on_state_changed)
+        self.monitor.window_updated.connect(self._on_window_updated)
+        self.monitor.warning_started.connect(self._on_warning_started)
+        self.monitor.warning_tick.connect(self._on_warning_tick)
+        self.monitor.warning_ended.connect(self._on_warning_ended)
+        self.monitor.proof_checking_started.connect(self.countdown_overlay.set_proof_checking)
+        self.monitor.proof_rejected.connect(self.countdown_overlay.set_proof_rejected)
+        self.monitor.proof_error.connect(self.countdown_overlay.set_proof_error)
+        self.monitor.stats_updated.connect(self._on_stats_updated)
+        self.monitor.log_entry.connect(self._on_log_entry)
+        self.monitor.error_occurred.connect(self._on_error_occurred)
+
+        self.eye_overlay.open_requested.connect(self.bring_to_front)
+        self.eye_overlay.pause_toggled.connect(self.monitor.toggle_pause)
+        self.eye_overlay.position_changed.connect(self._on_eye_moved)
+        self.eye_overlay.quit_requested.connect(self.quit_application)
+
+        self.countdown_overlay.proof_requested.connect(self._on_proof_requested)
+        self.countdown_overlay.close_now_clicked.connect(self.monitor.close_current_warning_now)
+
+    def _on_provider_changed(self) -> None:
+        is_openai = self._provider_combo.currentData() == "openai_compatible"
+        self._base_url_lbl.setVisible(is_openai)
+        self._base_url_edit.setVisible(is_openai)
+        current_model = self._model_edit.text().strip()
+        if not is_openai and current_model in ("gpt-4o-mini", "gemini-2.5-flash", ""):
+            self._model_edit.setText("gemini-4-hydrogen")
+        elif is_openai and current_model in ("gemini-4-hydrogen", "gemini-2.5-flash", ""):
+            self._model_edit.setText("gpt-4o-mini")
+
+    def _on_toggle_key_visibility(self, checked: bool) -> None:
+        self._api_key_edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+        self._toggle_key_btn.setText("Verbergen" if checked else "Zeigen")
+
+    def _on_voice_enabled_toggled(self, enabled: bool) -> None:
+        self._voice_combo.setEnabled(enabled)
+        self._volume_slider.setEnabled(enabled)
+        self._test_voice_btn.setEnabled(enabled)
+
+    def _on_auto_update_toggled(self, enabled: bool) -> None:
+        self._auto_install_check.setEnabled(enabled)
+
+    def _on_eye_size_changed(self, value: int) -> None:
+        self._eye_size_lbl.setText(f"{value} px")
+        self.eye_overlay.set_eye_size(value)
+
+    def _collect_config_from_form(self) -> AppConfig:
+        allowed = [line.strip() for line in self._allowed_edit.toPlainText().splitlines() if line.strip()]
+        protected = [line.strip() for line in self._protected_edit.toPlainText().splitlines() if line.strip()]
+        return AppConfig(
+            provider=str(self._provider_combo.currentData()),
+            api_key=self._api_key_edit.text().strip(),
+            model=self._model_edit.text().strip() or "gemini-4-hydrogen",
+            base_url=self._base_url_edit.text().strip() or "https://api.openai.com/v1",
+            voice=str(self._voice_combo.currentData()),
+            voice_enabled=self._voice_enabled_check.isChecked(),
+            voice_volume=self._volume_slider.value(),
+            voice_rate=self.config.voice_rate,
+            debounce_seconds=self._debounce_spin.value(),
+            countdown_seconds=self._countdown_spin.value(),
+            poll_interval_ms=self.config.poll_interval_ms,
+            eye_size=self._eye_size_slider.value(),
+            eye_x=-1 if self.eye_overlay.is_auto_centered else self.eye_overlay.x(),
+            eye_y=self.eye_overlay.y(),
+            last_goal=self._goal_input.text().strip(),
+            auto_check_updates=self._auto_update_check.isChecked(),
+            auto_install_updates=self._auto_install_check.isChecked(),
+            always_allowed_apps=allowed,
+            protected_editors=protected,
+        )
+
+    def _on_save_settings(self) -> None:
+        self.config = self._collect_config_from_form()
+        self.config.save()
+        self.monitor.update_config(self.config)
+        self.eye_overlay.set_eye_size(self.config.eye_size)
+        self._refresh_api_banner()
+        self._on_log_entry("ok", "Einstellungen gespeichert.")
+        QMessageBox.information(self, APP_NAME, "Einstellungen wurden gespeichert.")
+
+    def _on_test_ai(self) -> None:
+        candidate = self._collect_config_from_form()
+        if not candidate.api_key:
+            self._test_ai_status.setStyleSheet(f"color: {ACCENT_AMBER}; font-size: 12.5px;")
+            self._test_ai_status.setText("Bitte zuerst einen API-Key eingeben.")
+            return
+        self._test_ai_btn.setEnabled(False)
+        self._test_ai_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px;")
+        self._test_ai_status.setText("Teste KI-Verbindung...")
+        self._test_thread = _ConnectionTestThread(candidate)
+        self._test_thread.finished_result.connect(self._on_test_ai_done)
+        self._test_thread.start()
+
+    def _on_test_ai_done(self, ok: bool, msg: str) -> None:
+        self._test_ai_btn.setEnabled(True)
+        color = ACCENT_EMERALD if ok else ACCENT_DANGER
+        self._test_ai_status.setStyleSheet(f"color: {color}; font-size: 12.5px;")
+        self._test_ai_status.setText(msg)
+
+    def _start_update_check(self, manual: bool) -> None:
+        if self._update_check_thread is not None and self._update_check_thread.isRunning():
+            return
+        if self._update_dl_thread is not None and self._update_dl_thread.isRunning():
+            return
+        self._check_updates_btn.setEnabled(False)
+        if manual:
+            self._update_status_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px;")
+            self._update_status_lbl.setText("Prüfe GitHub auf neue Version...")
+        self._update_check_thread = _UpdateCheckThread(manual=manual)
+        self._update_check_thread.finished_check.connect(self._on_update_check_done)
+        self._update_check_thread.start()
+
+    def _on_update_check_done(self, result: UpdateCheckResult, manual: bool) -> None:
+        self._check_updates_btn.setEnabled(True)
+        if result.status == "update_available" and result.release is not None:
+            self._available_release = result.release
+            self._update_banner_lbl.setText(result.message)
+            self._update_banner_install_btn.setEnabled(True)
+            self._update_banner.show()
+            self._settings_install_btn.setEnabled(True)
+            self._settings_install_btn.show()
+            self._update_status_lbl.setStyleSheet(f"color: {ACCENT_EMERALD}; font-size: 12.5px;")
+            self._update_status_lbl.setText(result.message)
+            self._on_log_entry("info", result.message)
+
+            if (
+                getattr(sys, "frozen", False)
+                and result.release.download_url
+                and self.config.auto_install_updates
+                and not self.monitor.is_running
+            ):
+                self._start_update_download(result.release)
+            return
+
+        self._available_release = None
+        self._update_banner.hide()
+        self._settings_install_btn.hide()
+        if manual or result.status == "up_to_date":
+            color = ACCENT_EMERALD if result.status == "up_to_date" else (
+                ACCENT_AMBER if result.status == "no_release" else ACCENT_DANGER
+            )
+            self._update_status_lbl.setStyleSheet(f"color: {color}; font-size: 12.5px;")
+            self._update_status_lbl.setText(result.message)
+
+    def _open_changelog(self) -> None:
+        dlg = ChangelogDialog(available_release=self._available_release, parent=self)
+        dlg.exec()
+
+    def _on_open_release_page(self) -> None:
+        url = (
+            self._available_release.html_url
+            if self._available_release
+            else f"https://github.com/{GITHUB_REPO}/releases"
+        )
+        webbrowser.open(url)
+
+    def _on_install_update(self) -> None:
+        release = self._available_release
+        if release is None:
+            return
+        if not getattr(sys, "frozen", False) or not release.download_url:
+            webbrowser.open(release.html_url)
+            QMessageBox.information(
+                self,
+                APP_NAME,
+                f"Release {release.tag_name} wurde im Browser geöffnet.",
+            )
+            return
+        self._start_update_download(release)
+
+    def _start_update_download(self, release: ReleaseInfo) -> None:
+        if self._update_dl_thread is not None and self._update_dl_thread.isRunning():
+            return
+        self._update_banner_install_btn.setEnabled(False)
+        self._settings_install_btn.setEnabled(False)
+        self._check_updates_btn.setEnabled(False)
+        self._update_banner.show()
+        self._update_banner_lbl.setText(f"Update {release.tag_name} wird automatisch geladen...")
+        self._update_status_lbl.setStyleSheet(f"color: {ACCENT_EMERALD}; font-size: 12.5px;")
+        self._update_status_lbl.setText(f"Update {release.tag_name} wird geladen...")
+
+        self._update_dl_thread = _UpdateDownloadThread(release)
+        self._update_dl_thread.progress.connect(self._on_update_download_progress)
+        self._update_dl_thread.finished_payload.connect(self._on_update_download_done)
+        self._update_dl_thread.failed.connect(self._on_update_download_failed)
+        self._update_dl_thread.start()
+
+    def _on_update_download_progress(self, pct: int) -> None:
+        tag = self._available_release.tag_name if self._available_release else ""
+        msg = f"Lade Update {tag}... {pct} %"
+        self._update_banner_lbl.setText(msg)
+        self._update_status_lbl.setText(msg)
+
+    def _on_update_download_done(self, payload_dir_str: str) -> None:
+        install_dir = Path(sys.executable).resolve().parent
+        try:
+            launch_windows_self_update(Path(payload_dir_str), install_dir, os.getpid())
+        except Exception as exc:
+            self._on_update_download_failed(str(exc))
+            return
+        self.quit_application()
+
+    def _on_update_download_failed(self, err_msg: str) -> None:
+        self._update_banner_install_btn.setEnabled(True)
+        self._settings_install_btn.setEnabled(True)
+        self._check_updates_btn.setEnabled(True)
+        msg = f"Update fehlgeschlagen: {err_msg}"
+        self._update_banner_lbl.setText(msg)
+        self._update_status_lbl.setStyleSheet(f"color: {ACCENT_DANGER}; font-size: 12.5px;")
+        self._update_status_lbl.setText(msg)
+        self._on_log_entry("error", msg)
+
+    def _on_test_voice(self) -> None:
+        if not self._voice_enabled_check.isChecked():
+            return
+        voice = str(self._voice_combo.currentData())
+        volume = self._volume_slider.value()
+        self.monitor.tts.speak(
+            "FocusWatcher ist bereit. Bitte bleib fokussiert auf dein Ziel!",
+            voice=voice,
+            volume_percent=volume,
+            rate=self.config.voice_rate,
+            on_error=lambda err: self._on_log_entry("error", err),
+        )
+
+    def _on_start_or_stop(self) -> None:
+        if self.monitor.is_running:
+            self.monitor.stop_session()
+            return
+        if self._api_key_edit.text().strip() != self.config.api_key:
+            self.config = self._collect_config_from_form()
+            self.config.save()
+            self.monitor.update_config(self.config)
+            self._refresh_api_banner()
+
+        if self.monitor.start_session(self._goal_input.text()):
+            self._start_btn.setText("Beenden")
+            self._start_btn.setObjectName("DangerBtn")
+            self._start_btn.style().unpolish(self._start_btn)
+            self._start_btn.style().polish(self._start_btn)
+            self._pause_btn.setEnabled(True)
+            self._goal_input.setEnabled(False)
+
+    def _on_state_changed(self, state: str, detail: str) -> None:
+        label, bg, border, fg = _STATE_BADGES.get(
+            state, (state, BG_ELEVATED, BORDER_HAIRLINE, TEXT_SECONDARY)
+        )
+        self._state_badge.setText(f"● {label}")
+        self._state_badge.setStyleSheet(
+            f"background-color: {bg}; color: {fg}; border: 1px solid {border}; "
+            "border-radius: 9px; padding: 4px 11px; font-size: 12px; font-weight: 700;"
+        )
+        self._state_detail_lbl.setText(detail)
+        self.eye_overlay.set_status(state, detail)
+
+        if state == "IDLE":
+            self._start_btn.setText("Fokus starten")
+            self._start_btn.setObjectName("PrimaryBtn")
+            self._start_btn.style().unpolish(self._start_btn)
+            self._start_btn.style().polish(self._start_btn)
+            self._pause_btn.setEnabled(False)
+            self._pause_btn.setText("Pausieren")
+            self._tray_pause_act.setText("Pausieren")
+            self._goal_input.setEnabled(True)
+        elif state == "PAUSED":
+            self._pause_btn.setText("Fortsetzen")
+            self._tray_pause_act.setText("Fortsetzen")
+        elif self.monitor.is_running:
+            self._pause_btn.setText("Pausieren")
+            self._tray_pause_act.setText("Pausieren")
+
+    def _on_window_updated(self, snapshot) -> None:
+        self._process_chip.setText(snapshot.process_name)
+        title = snapshot.window_title or "(ohne Titel)"
+        extra = f"  ·  {snapshot.url}" if snapshot.url else ""
+        self._active_window_lbl.setText(f"{title}{extra}")
+
+    def _on_warning_started(
+        self, snapshot, result, total_seconds: int, proof_allowed: bool = True
+    ) -> None:
+        target_text = f"{snapshot.process_name}  ·  {snapshot.window_title or snapshot.url}"
+        top_offset = self.eye_overlay.y() + self.eye_overlay.height() + 14
+        self.countdown_overlay.show_warning(
+            target_text,
+            result.voice_message,
+            total_seconds,
+            top_offset=top_offset,
+            proof_allowed=proof_allowed,
+        )
+
+    def _on_proof_requested(self) -> None:
+        target = self.monitor.warning_target
+        if target is None:
+            return
+        self.countdown_overlay.hide()
+        QApplication.processEvents()
+        jpeg_bytes = capture_window_jpeg(target.hwnd)
+        self.countdown_overlay.show()
+        self.monitor.submit_screenshot_proof(jpeg_bytes)
+
+    def _on_warning_tick(self, remaining: int, total: int) -> None:
+        self.countdown_overlay.update_countdown(remaining, total)
+        self.eye_overlay.set_countdown(remaining, total)
+
+    def _on_warning_ended(self, reason: str) -> None:
+        del reason
+        self.countdown_overlay.hide()
+
+    def _on_stats_updated(self, stats: dict) -> None:
+        secs = int(stats.get("focus_seconds", 0))
+        mins, rem = divmod(secs, 60)
+        hours, mins = divmod(mins, 60)
+        self._stat_focus_val.setText(f"{hours:02d}:{mins:02d}:{rem:02d}" if hours else f"{mins:02d}:{rem:02d}")
+        self._stat_dist_val.setText(str(stats.get("distractions", 0)))
+        self._stat_self_val.setText(str(stats.get("self_corrected", 0)))
+        self._stat_close_val.setText(str(stats.get("auto_closed", 0)))
+
+    def _on_log_entry(self, level: str, message: str) -> None:
+        stamp = datetime.now().strftime("%H:%M:%S")
+        glyph = {"ok": "●", "warn": "▲", "error": "✕"}.get(level, "·")
+        item = QListWidgetItem(f"{stamp}   {glyph}   {message}")
+        color_map = {
+            "ok": QColor(ACCENT_EMERALD),
+            "warn": QColor(ACCENT_AMBER),
+            "error": QColor(ACCENT_DANGER),
+            "info": QColor(TEXT_PRIMARY),
+        }
+        item.setForeground(color_map.get(level, QColor(TEXT_PRIMARY)))
+        self._log_list.insertItem(0, item)
+        while self._log_list.count() > 150:
+            self._log_list.takeItem(self._log_list.count() - 1)
+
+    def _on_error_occurred(self, message: str) -> None:
+        if not self.monitor.is_running:
+            QMessageBox.warning(self, APP_NAME, message)
+
+    def _on_eye_moved(self, x: int, y: int) -> None:
+        self.config.eye_x = x
+        self.config.eye_y = y
+        self.config.save()
+
+    def _refresh_api_banner(self) -> None:
+        self._api_banner.setVisible(not bool(self.config.api_key.strip()))
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.bring_to_front()
+
+    def bring_to_front(self) -> None:
+        """Show and activate the main window."""
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        if not self._quitting and self._tray.isVisible():
+            event.ignore()
+            self.hide()
+            self._tray.showMessage(
+                APP_NAME,
+                "FocusWatcher läuft weiter im Hintergrund (grünes Auge oben in der Mitte).",
+                QSystemTrayIcon.Information,
+                2500,
+            )
+            return
+        super().closeEvent(event)
+
+    def quit_application(self) -> None:
+        """Cleanly shut down monitor, overlays, tray, and exit."""
+        self._quitting = True
+        self.monitor.shutdown()
+        self.countdown_overlay.hide()
+        self.eye_overlay.hide()
+        self._tray.hide()
+        QApplication.quit()

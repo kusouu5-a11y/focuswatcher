@@ -1,0 +1,6 @@
+PySide6-Essentials
+edge-tts
+httpx
+uiautomation
+psutil
+pyinstaller

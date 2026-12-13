@@ -1,0 +1,180 @@
+"""Application entry point for FocusWatcher."""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from focuswatcher import APP_NAME
+from focuswatcher.config import AppConfig
+from focuswatcher.monitor import FocusMonitor
+from focuswatcher.tts_engine import TTSEngine
+from focuswatcher.ui.changelog_dialog import ChangelogDialog
+from focuswatcher.ui.countdown_overlay import CountdownOverlay
+from focuswatcher.ui.eye_overlay import EyeOverlayWindow
+from focuswatcher.ui.main_window import MainWindow
+from focuswatcher.ui.resources import create_app_icon, paint_eye_badge, render_eye_pixmap
+from focuswatcher.ui.theme import BG_CANVAS
+
+_ERROR_ALREADY_EXISTS = 183
+
+
+def _acquire_single_instance_mutex() -> int | None:
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.CreateMutexW(None, False, "Local\\FocusWatcher_SingleInstance_Mutex")
+    if kernel32.GetLastError() == _ERROR_ALREADY_EXISTS:
+        if handle:
+            kernel32.CloseHandle(handle)
+        return None
+    return int(handle)
+
+
+def _run_smoke_test() -> int:
+    import edge_tts  # noqa: F401
+    import httpx  # noqa: F401
+    import psutil  # noqa: F401
+    import uiautomation  # noqa: F401
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    pix = render_eye_pixmap(64, "FOCUSED")
+    if pix.isNull():
+        return 2
+
+    cfg = AppConfig()
+    tts = TTSEngine()
+    monitor = FocusMonitor(cfg, tts_engine=tts)
+    eye = EyeOverlayWindow(cfg.eye_size, cfg.eye_x, cfg.eye_y)
+    countdown = CountdownOverlay()
+    window = MainWindow(cfg, monitor, eye, countdown, show_eye=False, check_updates_on_start=False)
+    window.close()
+    monitor.shutdown()
+    eye.close()
+    countdown.close()
+    app.quit()
+    return 0
+
+
+def _render_preview(out_dir: str) -> int:
+    """Render visual PNG previews of all UI screens and states for design inspection."""
+    target_dir = Path(out_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    cfg = AppConfig(api_key="demo-key", last_goal="Mathe lernen", eye_size=72)
+    tts = TTSEngine()
+    monitor = FocusMonitor(cfg, tts_engine=tts)
+    eye = EyeOverlayWindow(cfg.eye_size, cfg.eye_x, cfg.eye_y)
+    countdown = CountdownOverlay()
+    window = MainWindow(cfg, monitor, eye, countdown, show_eye=False, check_updates_on_start=False)
+
+    window._goal_input.setText("Mathe lernen")
+    window._on_state_changed("FOCUSED", "Passt zum Ziel: Lineare Algebra Skript")
+    window._process_chip.setText("chrome.exe")
+    window._active_window_lbl.setText("Lineare Algebra II – Vorlesungsskript.pdf  ·  uni-mathe.de/skript")
+    window._on_stats_updated(
+        {"focus_seconds": 1945, "distractions": 2, "self_corrected": 1, "auto_closed": 1}
+    )
+    window._on_log_entry("ok", "Passt zum Ziel (Mathe-Skript): PDF behandelt Lineare Algebra.")
+    window._on_log_entry("warn", "Aktiver Tab in chrome.exe geschlossen (YouTube-Shorts).")
+    window._on_log_entry("info", "Fokus-Session gestartet: „Mathe lernen“")
+    window.switch_tab(0)
+    window.resize(740, 690)
+    window.show()
+    app.processEvents()
+    window.grab().save(str(target_dir / "main_focus.png"))
+
+    window.switch_tab(1)
+    app.processEvents()
+    window.grab().save(str(target_dir / "main_settings.png"))
+    window.hide()
+
+    dlg = ChangelogDialog()
+    dlg.show()
+    app.processEvents()
+    dlg.grab().save(str(target_dir / "changelog_dialog.png"))
+    dlg.close()
+
+    countdown.show_warning(
+        "chrome.exe  ·  Lustige Katzen-Compilation - YouTube",
+        "Bitte hör auf, YouTube-Videos zu schauen, schließ den Tab und fokussier dich wieder auf Mathe lernen.",
+        30,
+    )
+    countdown.update_countdown(24, 30)
+    app.processEvents()
+    countdown.grab().save(str(target_dir / "countdown_overlay.png"))
+    countdown.open_proof_choice()
+    app.processEvents()
+    countdown.grab().save(str(target_dir / "countdown_proof_choice.png"))
+    countdown.hide()
+
+    eye_sheet = QPixmap(380, 112)
+    eye_sheet.fill(QColor(BG_CANVAS))
+    painter = QPainter(eye_sheet)
+    try:
+        for idx, (st, ratio) in enumerate(
+            [("FOCUSED", 0.0), ("CHECKING", 0.0), ("WARNING", 0.72), ("PAUSED", 0.0)]
+        ):
+            paint_eye_badge(painter, QRectF(18 + idx * 88, 20, 72, 72), state=st, pulse=0.65, countdown_ratio=ratio)
+    finally:
+        painter.end()
+    eye_sheet.save(str(target_dir / "eye_states.png"))
+
+    monitor.shutdown()
+    eye.close()
+    countdown.close()
+    window.close()
+    app.quit()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Launch FocusWatcher GUI, smoke test, or preview renderer."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--smoke-test", action="store_true")
+    parser.add_argument("--render-preview", default="")
+    args, _ = parser.parse_known_args(argv)
+
+    if args.smoke_test:
+        return _run_smoke_test()
+    if args.render_preview:
+        return _render_preview(args.render_preview)
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(create_app_icon("FOCUSED"))
+
+    mutex_handle = _acquire_single_instance_mutex()
+    if mutex_handle is None:
+        QMessageBox.information(
+            None,
+            APP_NAME,
+            "FocusWatcher läuft bereits. Schau nach dem grünen Auge oben in der Mitte oder im System-Tray.",
+        )
+        return 0
+
+    config = AppConfig.load()
+    tts = TTSEngine()
+    monitor = FocusMonitor(config, tts_engine=tts)
+    eye_overlay = EyeOverlayWindow(config.eye_size, config.eye_x, config.eye_y)
+    countdown_overlay = CountdownOverlay()
+    window = MainWindow(config, monitor, eye_overlay, countdown_overlay, show_eye=True, check_updates_on_start=True)
+    window.show()
+
+    def _cleanup() -> None:
+        monitor.shutdown()
+        TTSEngine.cleanup_temp_dir()
+        ctypes.windll.kernel32.CloseHandle(mutex_handle)
+
+    app.aboutToQuit.connect(_cleanup)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

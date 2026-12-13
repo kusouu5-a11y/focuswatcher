@@ -1,0 +1,11 @@
+.venv/
+venv/
+build/
+dist/
+__pycache__/
+*.py[cod]
+*$py.class
+FocusWatcher.spec
+assets/focuswatcher.ico
+.pytest_cache/
+.vscode/
