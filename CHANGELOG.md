@@ -2,6 +2,10 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.2.1 (2026-12-13) – Rotes Ausrufezeichen-Auge mit Glitch & langsames Schließen
+- Beim Beenden oder Pausieren schließt sich das Auge langsam (0,75 s) statt abrupt abzufallen.
+- Bei einer Ablenkung (Rot) verwandelt sich die Pupille in ein rotes Ausrufezeichen (`!`) und das Auge zuckt und glitcht dezent.
+
 ## v1.2.0 (2026-12-13) – Lebendige 60fps Augen-Animationen
 - Beim Starten einer Fokus-Session öffnet sich das Auge langsam aus dem Ruhezustand und blinzelt einmal kurz.
 - Während die KI nachdenkt (Tab-Prüfung, Puffer oder Screenshot-Beweis), verwandelt sich die Pupille in einen rotierenden Punkte-Ladekreis.

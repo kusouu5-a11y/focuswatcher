@@ -125,19 +125,20 @@ def _render_preview(out_dir: str) -> int:
         painter.end()
     eye_sheet.save(str(target_dir / "eye_states.png"))
 
-    anim_sheet = QPixmap(560, 112)
+    anim_sheet = QPixmap(648, 112)
     anim_sheet.fill(QColor(BG_CANVAS))
     anim_painter = QPainter(anim_sheet)
     try:
         frames = [
-            ("IDLE", 0.0, 0.0, 0.0, 0.0),
-            ("FOCUSED", 0.45, 0.0, 0.0, 0.0),
-            ("FOCUSED", 0.14, 0.0, 0.0, 0.0),
-            ("FOCUSED", 1.0, 0.0, 0.0, 0.0),
-            ("CHECKING", 1.0, 1.0, 0.8, 0.0),
-            ("WARNING", 1.0, 0.0, 0.0, 0.70),
+            ("IDLE", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("FOCUSED", 0.45, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("FOCUSED", 0.14, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("FOCUSED", 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("CHECKING", 1.0, 1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("WARNING", 1.0, 0.0, 0.0, 0.70, 1.0, 0.0, 0.0, 0.0),
+            ("WARNING", 1.0, 0.0, 0.0, 0.55, 1.0, 2.1, -0.9, 0.9),
         ]
-        for idx, (st, lid, sp_alpha, sp_angle, ratio) in enumerate(frames):
+        for idx, (st, lid, sp_alpha, sp_angle, ratio, al_alpha, jx, jy, gl) in enumerate(frames):
             paint_eye_badge(
                 anim_painter,
                 QRectF(18 + idx * 88, 20, 72, 72),
@@ -147,6 +148,10 @@ def _render_preview(out_dir: str) -> int:
                 lid_open=lid,
                 spinner_alpha=sp_alpha,
                 spinner_angle=sp_angle,
+                alert_alpha=al_alpha,
+                jitter_x=jx,
+                jitter_y=jy,
+                glitch_strength=gl,
             )
     finally:
         anim_painter.end()

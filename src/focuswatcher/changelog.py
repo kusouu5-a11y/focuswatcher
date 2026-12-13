@@ -17,6 +17,15 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.2.1",
+        date="2026-12-13",
+        title="Rotes Ausrufezeichen-Auge mit Glitch & langsames Schließen",
+        changes=(
+            "Beim Beenden oder Pausieren schließt sich das Auge langsam (0,75 s) statt abrupt abzufallen.",
+            "Bei einer Ablenkung (Rot) verwandelt sich die Pupille in ein rotes Ausrufezeichen (!) und das Auge zuckt und glitcht dezent.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.2.0",
         date="2026-12-13",
         title="Lebendige 60fps Augen-Animationen",

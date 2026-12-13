@@ -556,18 +556,19 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.2.0")
+        self.assertEqual(APP_VERSION, "1.2.1")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.2.0")
+        self.assertEqual(versions[0], "1.2.1")
+        self.assertIn("1.2.0", versions)
         self.assertIn("1.1.2", versions)
         self.assertIn("1.1.1", versions)
         self.assertIn("1.1.0", versions)
         self.assertIn("1.0.1", versions)
         self.assertIn("1.0.0", versions)
         md = format_changelog_markdown()
-        self.assertIn("v1.2.0", md)
+        self.assertIn("v1.2.1", md)
         dlg = ChangelogDialog()
         dlg.close()
 
@@ -594,11 +595,23 @@ class FocusWatcherTests(unittest.TestCase):
         self.assertGreater(eye._spinner_alpha, 0.85)
         self.assertNotEqual(eye._spinner_angle, angle_before)
 
-        # Back to IDLE -> lid closes smoothly back to 0.0.
-        eye.set_status("IDLE", "Inaktiv")
-        for _ in range(25):
+        # WARNING -> red '!' pupil activates and triggers twitch/glitch bursts.
+        eye.set_status("WARNING", "Ablenkung!")
+        max_glitch = 0.0
+        for _ in range(30):
             eye.step_animation(0.05)
-        self.assertLess(eye._lid_open, 0.05)
+            max_glitch = max(max_glitch, eye._glitch_strength)
+        self.assertGreater(eye._alert_alpha, 0.85)
+        self.assertGreater(max_glitch, 0.4)
+
+        # Back to IDLE -> lid closes slowly over ~0.75s.
+        eye.set_status("IDLE", "Inaktiv")
+        for _ in range(7):
+            eye.step_animation(0.05)  # 0.35s
+        self.assertGreater(eye._lid_open, 0.15)
+        for _ in range(12):
+            eye.step_animation(0.05)  # 0.95s total
+        self.assertLess(eye._lid_open, 0.02)
         eye.close()
 
     def test_evaluate_screenshot_proof_multimodal_payload(self) -> None:

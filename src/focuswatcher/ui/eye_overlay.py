@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 import time
 from typing import Optional
 
@@ -30,6 +31,11 @@ def _ease_out_cubic(x: float) -> float:
     return 1.0 - (1.0 - clamped) ** 3
 
 
+def _ease_in_out_cubic(x: float) -> float:
+    c = max(0.0, min(1.0, x))
+    return 4 * c * c * c if c < 0.5 else 1 - ((-2 * c + 2) ** 3) / 2
+
+
 class EyeOverlayWindow(QWidget):
     """Frameless, non-focus-stealing animated eye permanently anchored top-center."""
 
@@ -40,6 +46,7 @@ class EyeOverlayWindow(QWidget):
 
     DEFAULT_SIZE = 72
     DEFAULT_Y = 12
+    SLEEP_DURATION = 0.75
 
     def __init__(
         self,
@@ -70,7 +77,17 @@ class EyeOverlayWindow(QWidget):
         self._current_color = QColor(EYE_STATE_COLORS["IDLE"])
         self._spinner_alpha = 0.0
         self._spinner_angle = 0.0
+        self._alert_alpha = 0.0
+        self._jitter_x = 0.0
+        self._jitter_y = 0.0
+        self._glitch_strength = 0.0
+        self._glitch_cooldown = 0.25
+        self._glitch_burst_left = 0.0
+        self._rng = random.Random(42)
+
         self._wake_elapsed: Optional[float] = None
+        self._sleep_elapsed: Optional[float] = None
+        self._sleep_start_lid = 0.0
         self._blink_elapsed: Optional[float] = None
         self._next_blink_in = 8.5
         self._last_tick = time.monotonic()
@@ -133,7 +150,7 @@ class EyeOverlayWindow(QWidget):
         self.position_changed.emit(-1, self.DEFAULT_Y)
 
     def set_status(self, state: str, detail: str = "") -> None:
-        """Update visual state and trigger opening/blink/loader animations."""
+        """Update visual state and trigger opening/closing/blink/loader/alert animations."""
         prev_state = self._state
         self._state = state
         if state != "WARNING":
@@ -142,13 +159,20 @@ class EyeOverlayWindow(QWidget):
         was_inactive = prev_state in ("IDLE", "PAUSED")
         is_active = state not in ("IDLE", "PAUSED")
         if was_inactive and is_active:
-            # Slow open + celebratory blink when FocusWatcher wakes up.
             self._wake_elapsed = 0.0
+            self._sleep_elapsed = None
             self._blink_elapsed = None
             self._next_blink_in = 8.5
-        elif not is_active:
+        elif not was_inactive and not is_active:
+            # Slow smooth eyelid closing animation when stopping/pausing.
             self._wake_elapsed = None
             self._blink_elapsed = None
+            self._sleep_start_lid = self._lid_open
+            self._sleep_elapsed = 0.0
+
+        if state == "WARNING" and prev_state != "WARNING":
+            self._glitch_cooldown = 0.05
+            self._glitch_burst_left = 0.12
 
         tip = f"FocusWatcher ({state})"
         if detail:
@@ -167,19 +191,54 @@ class EyeOverlayWindow(QWidget):
         pulse_speed = 4.2 if self._state == "WARNING" else 1.8
         self._phase = (self._phase + pulse_speed * dt) % (2.0 * math.pi)
 
+        is_inactive = self._state in ("IDLE", "PAUSED")
         target_color = EYE_STATE_COLORS.get(self._state, EYE_STATE_COLORS["FOCUSED"])
-        self._current_color = _lerp_color(self._current_color, target_color, min(1.0, dt * 8.0))
+        color_speed = 3.5 if is_inactive else 8.0
+        self._current_color = _lerp_color(self._current_color, target_color, min(1.0, dt * color_speed))
 
-        # Dotted pupil spinner active while AI thinks or evaluates screenshot proof.
+        # Dotted pupil spinner active while AI thinks.
         target_spinner = 1.0 if self._state in ("CHECKING", "DEBOUNCING") else 0.0
         self._spinner_alpha = _lerp(self._spinner_alpha, target_spinner, min(1.0, dt * 8.0))
         if self._spinner_alpha > 0.01:
             self._spinner_angle = (self._spinner_angle + 5.2 * dt) % (2.0 * math.pi)
 
-        is_inactive = self._state in ("IDLE", "PAUSED")
+        # Red '!' pupil + subtle twitch & glitch during WARNING.
+        target_alert = 1.0 if self._state == "WARNING" else 0.0
+        self._alert_alpha = _lerp(self._alert_alpha, target_alert, min(1.0, dt * 10.0))
+        if self._state == "WARNING":
+            if self._glitch_burst_left > 0.0:
+                self._glitch_burst_left = max(0.0, self._glitch_burst_left - dt)
+                self._jitter_x = self._rng.uniform(-2.6, 2.6)
+                self._jitter_y = self._rng.uniform(-1.3, 1.3)
+                self._glitch_strength = self._rng.uniform(0.55, 1.0)
+            else:
+                self._glitch_cooldown -= dt
+                self._jitter_x = _lerp(self._jitter_x, self._rng.uniform(-0.4, 0.4), min(1.0, dt * 16.0))
+                self._jitter_y = _lerp(self._jitter_y, self._rng.uniform(-0.25, 0.25), min(1.0, dt * 16.0))
+                self._glitch_strength = _lerp(self._glitch_strength, 0.0, min(1.0, dt * 18.0))
+                if self._glitch_cooldown <= 0.0:
+                    self._glitch_burst_left = self._rng.uniform(0.07, 0.13)
+                    self._glitch_cooldown = self._rng.uniform(0.28, 0.65)
+        else:
+            self._jitter_x = _lerp(self._jitter_x, 0.0, min(1.0, dt * 18.0))
+            self._jitter_y = _lerp(self._jitter_y, 0.0, min(1.0, dt * 18.0))
+            self._glitch_strength = _lerp(self._glitch_strength, 0.0, min(1.0, dt * 18.0))
+
+        # Eyelid timeline: slow close, wake open + blink, natural blink.
         if is_inactive:
-            self._lid_open = _lerp(self._lid_open, 0.0, min(1.0, dt * 8.0))
-            if self._lid_open < 0.01:
+            if self._sleep_elapsed is not None:
+                s = self._sleep_elapsed + dt
+                self._sleep_elapsed = s
+                if s < self.SLEEP_DURATION:
+                    self._lid_open = _lerp(
+                        self._sleep_start_lid,
+                        0.0,
+                        _ease_in_out_cubic(s / self.SLEEP_DURATION),
+                    )
+                else:
+                    self._lid_open = 0.0
+                    self._sleep_elapsed = None
+            else:
                 self._lid_open = 0.0
         elif self._wake_elapsed is not None:
             t = self._wake_elapsed + dt
@@ -236,6 +295,10 @@ class EyeOverlayWindow(QWidget):
                 lid_open=self._lid_open,
                 spinner_alpha=self._spinner_alpha,
                 spinner_angle=self._spinner_angle,
+                alert_alpha=self._alert_alpha,
+                jitter_x=self._jitter_x,
+                jitter_y=self._jitter_y,
+                glitch_strength=self._glitch_strength,
                 accent_override=self._current_color,
             )
         finally:
