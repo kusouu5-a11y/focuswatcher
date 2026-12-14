@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -18,6 +22,18 @@ from focuswatcher import APP_VERSION
 from focuswatcher.config import GITHUB_REPO
 
 _VER_PART_RE = re.compile(r"\d+")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+TRUSTED_DOWNLOAD_HOSTS: frozenset[str] = frozenset({
+    "github.com",
+    "api.github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+})
+
+MAX_UPDATE_FILES = 5000
+MAX_UPDATE_UNCOMPRESSED_BYTES = 600 * 1024 * 1024  # 600 MB
+_MAX_REDIRECT_HOPS = 6
 
 
 @dataclass(frozen=True)
@@ -30,6 +46,7 @@ class ReleaseInfo:
     download_url: str
     asset_name: str
     body: str = ""
+    sha256_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -77,6 +94,44 @@ def _select_windows_zip_asset(assets: list[dict]) -> tuple[str, str]:
         if fallback is None:
             fallback = (name, url)
     return preferred or fallback or ("", "")
+
+
+def _select_sha256_asset(assets: list[dict], zip_asset_name: str) -> str:
+    expected_name = f"{zip_asset_name}.sha256".lower() if zip_asset_name else "focuswatcher-windows.zip.sha256"
+    fallback_url = ""
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = str(asset.get("name") or "")
+        url = str(asset.get("browser_download_url") or "").strip()
+        if not name or not url:
+            continue
+        low = name.lower()
+        if low == expected_name:
+            return url
+        if low.endswith(".sha256") and not fallback_url:
+            fallback_url = url
+    return fallback_url
+
+
+def validate_trusted_https_url(url: str) -> str:
+    """Ensure a download URL uses HTTPS and points only to trusted GitHub hosts."""
+    cleaned = (url or "").strip()
+    if not cleaned:
+        raise RuntimeError("Leere Download-URL blockiert.")
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError as exc:
+        raise RuntimeError(f"Ungültige Update-URL blockiert: {exc}") from exc
+
+    if parsed.scheme.lower() != "https":
+        raise RuntimeError("Unsicheres Protokoll im Update-Download blockiert (nur HTTPS erlaubt).")
+    if parsed.username or parsed.password:
+        raise RuntimeError("URL mit eingebetteten Zugangsdaten im Update-Download blockiert.")
+    host = (parsed.hostname or "").lower()
+    if host not in TRUSTED_DOWNLOAD_HOSTS:
+        raise RuntimeError(f"Nicht vertrauenswürdiger Update-Host blockiert: {host or '<leer>'}")
+    return cleaned
 
 
 def check_for_update(
@@ -144,6 +199,7 @@ def check_for_update(
     html_url = str(data.get("html_url") or f"https://github.com/{repo}/releases").strip()
     assets = data.get("assets") if isinstance(data.get("assets"), list) else []
     asset_name, download_url = _select_windows_zip_asset(assets)
+    sha256_url = _select_sha256_asset(assets, asset_name)
     release = ReleaseInfo(
         tag_name=tag_name,
         version=version,
@@ -151,6 +207,7 @@ def check_for_update(
         download_url=download_url,
         asset_name=asset_name,
         body=str(data.get("body") or "").strip(),
+        sha256_url=sha256_url,
     )
 
     if is_newer_version(tag_name, current_version):
@@ -169,30 +226,119 @@ def check_for_update(
     )
 
 
-def download_update_zip(
-    download_url: str,
-    dest_zip: Path,
-    progress_cb: Optional[Callable[[int], None]] = None,
+def compute_file_sha256(file_path: Path) -> str:
+    """Compute the lowercase SHA-256 hex digest of a file."""
+    digest = hashlib.sha256()
+    with file_path.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest().lower()
+
+
+def parse_sha256_text(text: str, expected_filename: str = "") -> str:
+    """Extract and validate a 64-char SHA-256 hex digest from a .sha256 manifest."""
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    if not lines:
+        raise RuntimeError("Leere SHA-256-Prüfsummendatei.")
+
+    chosen = lines[0]
+    if expected_filename and len(lines) > 1:
+        target_name = Path(expected_filename).name.lower()
+        for line in lines:
+            if target_name in line.lower():
+                chosen = line
+                break
+
+    token = chosen.split()[0].strip()
+    if not _SHA256_HEX_RE.match(token):
+        raise RuntimeError("Ungültiges SHA-256-Format in der Prüfsummendatei.")
+    return token.lower()
+
+
+def verify_file_sha256(file_path: Path, expected_sha256: str) -> None:
+    """Verify file_path against expected_sha256, deleting the file on mismatch."""
+    expected = (expected_sha256 or "").strip().lower()
+    if not _SHA256_HEX_RE.match(expected):
+        raise RuntimeError("Ungültiger erwarteter SHA-256-Hash.")
+    actual = compute_file_sha256(file_path)
+    if not hmac.compare_digest(actual, expected):
+        file_path.unlink(missing_ok=True)
+        raise RuntimeError("SHA-256-Prüfsumme des Updates stimmt nicht überein.")
+
+
+def _fetch_trusted_bytes(
+    client: httpx.Client,
+    url: str,
+    headers: dict[str, str],
+    timeout: float,
+) -> bytes:
+    current_url = validate_trusted_https_url(url)
+    for _ in range(_MAX_REDIRECT_HOPS + 1):
+        resp = client.get(current_url, headers=headers, timeout=timeout, follow_redirects=False)
+        if resp.status_code in (301, 302, 303, 307, 308):
+            location = resp.headers.get("Location") or ""
+            if not location:
+                raise RuntimeError("Weiterleitung ohne Zieladresse im Update-Download.")
+            current_url = validate_trusted_https_url(urljoin(current_url, location))
+            continue
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Download fehlgeschlagen (HTTP {resp.status_code}).")
+        return resp.content
+    raise RuntimeError("Zu viele Weiterleitungen beim Update-Download.")
+
+
+def fetch_sha256_digest(
+    sha256_url: str,
+    expected_filename: str = "",
     client: Optional[httpx.Client] = None,
-) -> Path:
-    """Stream the release ZIP asset to dest_zip while reporting percentage progress."""
-    dest_zip.parent.mkdir(parents=True, exist_ok=True)
+) -> str:
+    """Download and parse a .sha256 asset from a trusted GitHub HTTPS URL."""
     owns_client = client is None
     active_client = client or httpx.Client()
     try:
-        with active_client.stream(
-            "GET",
-            download_url,
-            follow_redirects=True,
-            timeout=60.0,
+        raw = _fetch_trusted_bytes(
+            active_client,
+            sha256_url,
             headers={"User-Agent": f"FocusWatcher/{APP_VERSION}"},
+            timeout=20.0,
+        )
+        return parse_sha256_text(raw.decode("utf-8", errors="replace"), expected_filename=expected_filename)
+    finally:
+        if owns_client:
+            active_client.close()
+
+
+def _stream_trusted_download(
+    client: httpx.Client,
+    url: str,
+    part_path: Path,
+    headers: dict[str, str],
+    progress_cb: Optional[Callable[[int], None]],
+) -> None:
+    current_url = validate_trusted_https_url(url)
+    for _ in range(_MAX_REDIRECT_HOPS + 1):
+        with client.stream(
+            "GET",
+            current_url,
+            follow_redirects=False,
+            timeout=60.0,
+            headers=headers,
         ) as resp:
+            if resp.status_code in (301, 302, 303, 307, 308):
+                location = resp.headers.get("Location") or ""
+                if not location:
+                    raise RuntimeError("Weiterleitung ohne Zieladresse im Update-Download.")
+                current_url = validate_trusted_https_url(urljoin(current_url, location))
+                continue
             if resp.status_code >= 400:
                 raise RuntimeError(f"Download fehlgeschlagen (HTTP {resp.status_code}).")
             total = int(resp.headers.get("Content-Length") or 0)
             received = 0
             last_pct = -1
-            with dest_zip.open("wb") as fh:
+            with part_path.open("wb") as fh:
                 for chunk in resp.iter_bytes(chunk_size=65536):
                     fh.write(chunk)
                     received += len(chunk)
@@ -203,6 +349,41 @@ def download_update_zip(
                             progress_cb(pct)
             if progress_cb:
                 progress_cb(100)
+            return
+    raise RuntimeError("Zu viele Weiterleitungen beim Update-Download.")
+
+
+def download_update_zip(
+    download_url: str,
+    dest_zip: Path,
+    progress_cb: Optional[Callable[[int], None]] = None,
+    client: Optional[httpx.Client] = None,
+    sha256_url: str = "",
+    expected_sha256: str = "",
+) -> Path:
+    """Stream the release ZIP from a trusted GitHub HTTPS URL and verify SHA-256 if provided."""
+    validate_trusted_https_url(download_url)
+    if sha256_url:
+        validate_trusted_https_url(sha256_url)
+
+    dest_zip.parent.mkdir(parents=True, exist_ok=True)
+    part_path = dest_zip.with_suffix(dest_zip.suffix + ".part")
+    owns_client = client is None
+    active_client = client or httpx.Client()
+    headers = {"User-Agent": f"FocusWatcher/{APP_VERSION}"}
+    try:
+        _stream_trusted_download(active_client, download_url, part_path, headers, progress_cb)
+        digest_to_check = (expected_sha256 or "").strip()
+        if not digest_to_check and sha256_url:
+            digest_to_check = fetch_sha256_digest(
+                sha256_url, expected_filename=dest_zip.name, client=active_client
+            )
+        if digest_to_check:
+            verify_file_sha256(part_path, digest_to_check)
+        os.replace(part_path, dest_zip)
+    except Exception:
+        part_path.unlink(missing_ok=True)
+        raise
     finally:
         if owns_client:
             active_client.close()
@@ -210,17 +391,55 @@ def download_update_zip(
 
 
 def extract_update_zip(zip_path: Path, extract_dir: Path) -> Path:
-    """Safely extract update ZIP and return the folder containing FocusWatcher.exe."""
+    """Safely extract update ZIP with path-traversal and zip-bomb guards."""
     shutil.rmtree(extract_dir, ignore_errors=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
     base_resolved = extract_dir.resolve()
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        for member in zf.infolist():
-            target = (extract_dir / member.filename).resolve()
-            if base_resolved != target and base_resolved not in target.parents:
-                raise RuntimeError("Unsicherer Pfad im Update-Archiv blockiert.")
-        zf.extractall(extract_dir)
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_UPDATE_FILES:
+                raise RuntimeError(
+                    f"Update-Archiv überschreitet Dateianzahl-Limit ({len(infos)} > {MAX_UPDATE_FILES})."
+                )
+
+            declared_total = 0
+            resolved_targets: list[tuple[zipfile.ZipInfo, Path]] = []
+            for member in infos:
+                mode = member.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise RuntimeError("Symbolischer Link im Update-Archiv blockiert.")
+                target = (extract_dir / member.filename).resolve()
+                if base_resolved != target and base_resolved not in target.parents:
+                    raise RuntimeError("Unsicherer Pfad im Update-Archiv blockiert.")
+                if member.file_size < 0:
+                    raise RuntimeError("Ungültige Dateigröße im Update-Archiv.")
+                declared_total += member.file_size
+                if declared_total > MAX_UPDATE_UNCOMPRESSED_BYTES:
+                    raise RuntimeError("Update-Archiv überschreitet maximales Entpackungslimit (600 MB).")
+                resolved_targets.append((member, target))
+
+            actual_total = 0
+            for member, target in resolved_targets:
+                if member.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member, "r") as src, target.open("wb") as dst:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        actual_total += len(chunk)
+                        if actual_total > MAX_UPDATE_UNCOMPRESSED_BYTES:
+                            raise RuntimeError(
+                                "Update-Archiv überschreitet maximales Entpackungslimit (600 MB)."
+                            )
+                        dst.write(chunk)
+    except Exception:
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        raise
 
     direct_exe = extract_dir / "FocusWatcher.exe"
     if direct_exe.is_file():
@@ -267,10 +486,10 @@ def launch_windows_self_update(
     extract_root = payload_dir.parent if payload_dir.name.lower() == "focuswatcher" else payload_dir
 
     relaunch_block = (
-        'Log "Relaunching FocusWatcher.exe"\n'
-        'Start-Process -FilePath $ExePath -WorkingDirectory $InstallDir\n'
+        '    Log "Relaunching FocusWatcher.exe"\n'
+        '    Start-Process -FilePath $ExePath -WorkingDirectory $InstallDir\n'
         if relaunch
-        else 'Log "Relaunch skipped (test mode)"\n'
+        else '    Log "Relaunch skipped (test mode)"\n'
     )
 
     script = (
@@ -285,39 +504,66 @@ def launch_windows_self_update(
         "  $ts = Get-Date -Format 'HH:mm:ss'\n"
         '  Add-Content -LiteralPath $LogPath -Value "[$ts] $msg" -Encoding UTF8 -ErrorAction SilentlyContinue\n'
         "}\n"
-        "Set-Content -LiteralPath $LogPath -Value '=== FocusWatcher Update Start ===' -Encoding UTF8 -ErrorAction SilentlyContinue\n"
-        'Log "Waiting for PID $TargetPid"\n'
-        "Wait-Process -Id $TargetPid -Timeout 25 -ErrorAction SilentlyContinue\n"
-        "Start-Sleep -Milliseconds 700\n"
-        "$PayloadInternal = Join-Path $PayloadDir '_internal'\n"
-        "$InstallInternal = Join-Path $InstallDir '_internal'\n"
-        "if (Test-Path -LiteralPath $PayloadInternal) {\n"
-        '  Log "Mirroring _internal via robocopy"\n'
-        "  & robocopy $PayloadInternal $InstallInternal /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null\n"
-        "  if ($LASTEXITCODE -ge 8) {\n"
-        '    Log "Robocopy exited with $LASTEXITCODE"\n'
+        "try {\n"
+        "  Set-Content -LiteralPath $LogPath -Value '=== FocusWatcher Update Start ===' -Encoding UTF8 -ErrorAction SilentlyContinue\n"
+        '  Log "Waiting for PID $TargetPid"\n'
+        "  Wait-Process -Id $TargetPid -Timeout 25 -ErrorAction SilentlyContinue\n"
+        "  Start-Sleep -Milliseconds 700\n"
+        "  $PayloadExe = Join-Path $PayloadDir 'FocusWatcher.exe'\n"
+        "  if (-not (Test-Path -LiteralPath $PayloadExe)) {\n"
+        '    Log "Payload FocusWatcher.exe missing; aborting update"\n'
+        "    return\n"
         "  }\n"
-        "}\n"
-        "Get-ChildItem -LiteralPath $PayloadDir -File | ForEach-Object {\n"
-        "  $dest = Join-Path $InstallDir $_.Name\n"
-        "  for ($try = 1; $try -le 10; $try++) {\n"
-        "    try {\n"
-        "      Copy-Item -LiteralPath $_.FullName -Destination $dest -Force -ErrorAction Stop\n"
-        "      break\n"
-        "    } catch {\n"
-        "      if ($try -eq 10) {\n"
-        '        Log "Failed copying $($_.Name): $($_.Exception.Message)"\n'
-        "      } else {\n"
-        "        Start-Sleep -Milliseconds 500\n"
-        "      }\n"
+        "  if (-not (Test-Path -LiteralPath $InstallDir)) {\n"
+        "    New-Item -ItemType Directory -Path $InstallDir -Force -ErrorAction SilentlyContinue | Out-Null\n"
+        "  }\n"
+        "  $CopyOk = $true\n"
+        "  $PayloadInternal = Join-Path $PayloadDir '_internal'\n"
+        "  $InstallInternal = Join-Path $InstallDir '_internal'\n"
+        "  if (Test-Path -LiteralPath $PayloadInternal) {\n"
+        '    Log "Mirroring _internal via robocopy"\n'
+        "    & robocopy $PayloadInternal $InstallInternal /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null\n"
+        "    if ($LASTEXITCODE -ge 8) {\n"
+        '      Log "Robocopy exited with $LASTEXITCODE"\n'
+        "      $CopyOk = $false\n"
         "    }\n"
         "  }\n"
-        "}\n"
+        "  Get-ChildItem -LiteralPath $PayloadDir -File | ForEach-Object {\n"
+        "    $dest = Join-Path $InstallDir $_.Name\n"
+        "    $copied = $false\n"
+        "    for ($try = 1; $try -le 10; $try++) {\n"
+        "      try {\n"
+        "        Copy-Item -LiteralPath $_.FullName -Destination $dest -Force -ErrorAction Stop\n"
+        "        $copied = $true\n"
+        "        break\n"
+        "      } catch {\n"
+        "        if ($try -eq 10) {\n"
+        '          Log "Failed copying $($_.Name): $($_.Exception.Message)"\n'
+        "        } else {\n"
+        "          Start-Sleep -Milliseconds 500\n"
+        "        }\n"
+        "      }\n"
+        "    }\n"
+        "    if (-not $copied) { $CopyOk = $false }\n"
+        "  }\n"
+        "  if (-not (Test-Path -LiteralPath $ExePath) -or ((Get-Item -LiteralPath $ExePath -ErrorAction SilentlyContinue).Length -le 0)) {\n"
+        '    Log "Target FocusWatcher.exe validation failed after copy"\n'
+        "    $CopyOk = $false\n"
+        "  }\n"
+        "  if ($CopyOk) {\n"
         f"{relaunch_block}"
-        "if (Test-Path -LiteralPath $ExtractRoot) {\n"
-        "  Remove-Item -LiteralPath $ExtractRoot -Recurse -Force -ErrorAction SilentlyContinue\n"
+        "    if (Test-Path -LiteralPath $ExtractRoot) {\n"
+        "      Remove-Item -LiteralPath $ExtractRoot -Recurse -Force -ErrorAction SilentlyContinue\n"
+        "    }\n"
+        '    Log "Update finished"\n'
+        "  } else {\n"
+        '    Log "Update incomplete; keeping extracted payload for inspection"\n'
+        "  }\n"
+        "} finally {\n"
+        "  if ($MyInvocation.MyCommand.Path -and (Test-Path -LiteralPath $MyInvocation.MyCommand.Path)) {\n"
+        "    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\n"
+        "  }\n"
         "}\n"
-        'Log "Update finished"\n'
     )
     # Write UTF-8 with BOM so Windows PowerShell 5.1 parses German umlauts cleanly.
     ps1_path.write_text(script, encoding="utf-8-sig")

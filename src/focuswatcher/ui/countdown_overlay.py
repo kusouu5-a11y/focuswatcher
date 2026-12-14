@@ -1,10 +1,10 @@
-"""Non-focus-stealing 30-second countdown warning banner with two-step screenshot proof."""
+"""Non-focus-stealing countdown warning banner with two-step screenshot proof."""
 
 from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRect, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QFrame,
@@ -34,13 +34,16 @@ from focuswatcher.ui.theme import (
 
 
 class CountdownOverlay(QWidget):
-    """Floating top-center Impeccable card shown during the 30-second auto-close countdown."""
+    """Floating Impeccable card shown near the eye during the auto-close countdown."""
 
     proof_requested = Signal()
     close_now_clicked = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self._last_top_offset = 98
+        self._last_anchor_rect: Optional[QRect] = None
+        self._close_action_label = "Tab schließen"
         self.setWindowFlags(
             Qt.FramelessWindowHint
             | Qt.WindowStaysOnTopHint
@@ -198,6 +201,18 @@ class CountdownOverlay(QWidget):
         outer_card_layout.addLayout(body)
         root_layout.addWidget(self._card)
 
+    def set_close_action_label(self, label: str) -> None:
+        """Update close action CTA wording to match target type (tab, window, or minimize)."""
+        clean = (label or "Tab schließen").strip()
+        self._close_action_label = clean
+        self._choice_close_btn.setText(clean)
+        if "minimier" in clean.lower():
+            self._close_btn.setText("Jetzt minimieren")
+        elif "fenster" in clean.lower():
+            self._close_btn.setText("Fenster schließen")
+        else:
+            self._close_btn.setText("Jetzt schließen")
+
     def show_warning(
         self,
         target_label: str,
@@ -205,8 +220,17 @@ class CountdownOverlay(QWidget):
         total_seconds: int,
         top_offset: int = 98,
         proof_allowed: bool = True,
+        anchor_rect: Optional[QRect] = None,
+        close_action_label: Optional[str] = None,
     ) -> None:
-        """Populate and display the countdown banner below the top-center eye without activating focus."""
+        """Populate and display the countdown banner clamped to the eye's monitor without stealing focus."""
+        self._last_top_offset = top_offset
+        self._last_anchor_rect = QRect(anchor_rect) if anchor_rect is not None else None
+        if close_action_label is not None:
+            self.set_close_action_label(close_action_label)
+        else:
+            self.set_close_action_label("Tab schließen")
+
         self._target_lbl.setText(target_label)
         self._message_lbl.setText(message)
         self._progress.setMaximum(max(1, total_seconds))
@@ -230,20 +254,27 @@ class CountdownOverlay(QWidget):
             self._proof_status_lbl.show()
 
         self.adjustSize()
-        self._position_top_center(top_offset)
+        self._position_top_center(top_offset, self._last_anchor_rect)
         self.show()
 
     def open_proof_choice(self) -> None:
         """Switch card to the two-step screenshot proof vs. close choice."""
         self._proof_status_lbl.setStyleSheet(f"font-size: 12.5px; color: {ACCENT_EMERALD};")
+        if "minimier" in self._close_action_label.lower():
+            action_hint = "minimiere das Fenster"
+        elif "fenster" in self._close_action_label.lower():
+            action_hint = "schließ das Fenster"
+        else:
+            action_hint = "schließ den Tab"
         self._proof_status_lbl.setText(
-            "Sende einen Screenshot-Beweis zur KI-Prüfung oder schließ den Tab."
+            f"Sende einen Screenshot-Beweis zur KI-Prüfung oder {action_hint}."
         )
         self._proof_status_lbl.show()
         self._send_proof_btn.setEnabled(True)
         self._choice_close_btn.setEnabled(True)
         self._action_stack.setCurrentIndex(1)
         self.adjustSize()
+        self._position_top_center(self._last_top_offset, self._last_anchor_rect)
 
     def set_proof_checking(self) -> None:
         """Indicate AI screenshot verification is in flight."""
@@ -254,6 +285,7 @@ class CountdownOverlay(QWidget):
         self._proof_status_lbl.setText("KI prüft Screenshot-Beweis (Countdown kurz pausiert)...")
         self._proof_status_lbl.show()
         self.adjustSize()
+        self._position_top_center(self._last_top_offset, self._last_anchor_rect)
 
     def set_proof_rejected(self, reason: str) -> None:
         """Display AI rejection reason and allow only closing the tab."""
@@ -265,6 +297,7 @@ class CountdownOverlay(QWidget):
         self._proof_status_lbl.setText(f"Abgelehnt: {reason}")
         self._proof_status_lbl.show()
         self.adjustSize()
+        self._position_top_center(self._last_top_offset, self._last_anchor_rect)
 
     def set_proof_error(self, error_msg: str) -> None:
         """Display transient error and allow retrying screenshot proof or closing."""
@@ -275,6 +308,7 @@ class CountdownOverlay(QWidget):
         self._proof_status_lbl.setText(error_msg)
         self._proof_status_lbl.show()
         self.adjustSize()
+        self._position_top_center(self._last_top_offset, self._last_anchor_rect)
 
     def update_countdown(self, remaining: int, total: int) -> None:
         """Update remaining seconds and progress bar."""
@@ -282,11 +316,36 @@ class CountdownOverlay(QWidget):
         self._progress.setMaximum(max(1, total))
         self._progress.setValue(max(0, remaining))
 
-    def _position_top_center(self, top_offset: int = 98) -> None:
-        screen = QGuiApplication.primaryScreen()
+    def _position_top_center(
+        self, top_offset: int = 98, anchor_rect: Optional[QRect] = None
+    ) -> None:
+        screen = None
+        if anchor_rect is not None:
+            screen = QGuiApplication.screenAt(anchor_rect.center())
+        if screen is None:
+            screen = QGuiApplication.primaryScreen()
         if screen is None:
             return
         geom = screen.availableGeometry()
-        x = geom.left() + (geom.width() - self.width()) // 2
-        y = geom.top() + max(14, top_offset)
+        pad = 8
+        card_w = self.width()
+        card_h = max(1, self.height())
+
+        if anchor_rect is not None:
+            desired_x = anchor_rect.center().x() - card_w // 2
+        else:
+            desired_x = geom.left() + (geom.width() - card_w) // 2
+        max_x = max(geom.left() + pad, geom.left() + geom.width() - card_w - pad)
+        x = max(geom.left() + pad, min(desired_x, max_x))
+
+        max_y = max(geom.top() + pad, geom.top() + geom.height() - card_h - pad)
+        if anchor_rect is not None:
+            below_y = anchor_rect.bottom() + 14
+            if below_y <= max_y:
+                y = below_y
+            else:
+                above_y = anchor_rect.top() - card_h - 14
+                y = max(geom.top() + pad, min(above_y, max_y))
+        else:
+            y = max(geom.top() + pad, min(geom.top() + max(14, top_offset), max_y))
         self.move(x, y)

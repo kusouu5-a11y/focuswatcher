@@ -11,7 +11,8 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from focuswatcher import APP_NAME
+from focuswatcher import APP_NAME, APP_VERSION
+from focuswatcher.ai_judge import JudgeResult
 from focuswatcher.config import AppConfig
 from focuswatcher.goal_memory import GoalMemory
 from focuswatcher.monitor import FocusMonitor
@@ -19,10 +20,13 @@ from focuswatcher.tts_engine import TTSEngine
 from focuswatcher.ui.changelog_dialog import ChangelogDialog
 from focuswatcher.ui.countdown_overlay import CountdownOverlay
 from focuswatcher.ui.eye_overlay import EyeOverlayWindow
+from focuswatcher.ui.history_dialog import HistoryDialog
 from focuswatcher.ui.main_window import MainWindow
+from focuswatcher.ui.memory_dialog import GoalMemoryDialog
 from focuswatcher.ui.phone_ban_overlay import PhoneBanOverlay, paint_phone_ban_frame
 from focuswatcher.ui.resources import create_app_icon, paint_eye_badge, paint_eye_glitched, render_eye_pixmap
 from focuswatcher.ui.theme import BG_CANVAS
+from focuswatcher.window_inspector import WindowSnapshot
 
 _ERROR_ALREADY_EXISTS = 183
 
@@ -35,6 +39,45 @@ def _acquire_single_instance_mutex() -> int | None:
             kernel32.CloseHandle(handle)
         return None
     return int(handle)
+
+
+def _bring_existing_instance_to_front() -> bool:
+    """Locate an already-running FocusWatcher window via Win32 FindWindowW and focus it."""
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = int(user32.FindWindowW(None, f"{APP_NAME} v{APP_VERSION}") or 0)
+        if not hwnd:
+            found_hwnd = 0
+            prefix = f"{APP_NAME} v"
+            enum_proc_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+            def _enum_cb(cand_hwnd, _lparam):
+                nonlocal found_hwnd
+                length = user32.GetWindowTextLengthW(cand_hwnd)
+                if length > 0:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(cand_hwnd, buf, length + 1)
+                    if buf.value.startswith(prefix):
+                        found_hwnd = int(cand_hwnd)
+                        return False
+                return True
+
+            user32.EnumWindows(enum_proc_type(_enum_cb), 0)
+            hwnd = found_hwnd
+
+        if not hwnd:
+            return False
+        SW_SHOW = 5
+        SW_RESTORE = 9
+        user32.ShowWindow(hwnd, SW_SHOW)
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
 
 
 def _run_smoke_test() -> int:
@@ -50,7 +93,14 @@ def _run_smoke_test() -> int:
 
     cfg = AppConfig()
     tts = TTSEngine()
-    monitor = FocusMonitor(cfg, tts_engine=tts, goal_memory=GoalMemory(path=None))
+    monitor_kwargs: dict[str, object] = {"tts_engine": tts, "goal_memory": GoalMemory(path=None)}
+    try:
+        from focuswatcher.session_history import SessionHistory
+
+        monitor_kwargs["session_history"] = SessionHistory(path=None)
+    except ImportError:
+        pass
+    monitor = FocusMonitor(cfg, **monitor_kwargs)
     eye = EyeOverlayWindow(
         cfg.eye_size, cfg.eye_x, cfg.eye_y, show_checking_yellow=cfg.show_checking_yellow
     )
@@ -76,7 +126,14 @@ def _render_preview(out_dir: str) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     cfg = AppConfig(api_key="demo-key", last_goal="Mathe lernen", eye_size=72)
     tts = TTSEngine()
-    monitor = FocusMonitor(cfg, tts_engine=tts, goal_memory=GoalMemory(path=None))
+    monitor_kwargs: dict[str, object] = {"tts_engine": tts, "goal_memory": GoalMemory(path=None)}
+    try:
+        from focuswatcher.session_history import SessionHistory
+
+        monitor_kwargs["session_history"] = SessionHistory(path=None)
+    except ImportError:
+        pass
+    monitor = FocusMonitor(cfg, **monitor_kwargs)
     eye = EyeOverlayWindow(
         cfg.eye_size, cfg.eye_x, cfg.eye_y, show_checking_yellow=cfg.show_checking_yellow
     )
@@ -113,6 +170,67 @@ def _render_preview(out_dir: str) -> int:
     dlg.grab().save(str(target_dir / "changelog_dialog.png"))
     dlg.close()
 
+    demo_mem = GoalMemory(path=None)
+    demo_mem.remember(
+        "Mathe lernen",
+        WindowSnapshot(
+            hwnd=1,
+            pid=1,
+            process_name="chrome.exe",
+            window_title="Kurvendiskussion - YouTube",
+            url="https://youtube.com/watch?v=math123",
+            is_browser=True,
+            tab_count=2,
+            fingerprint="chrome.exe|url:youtube.com/watch?v=math123",
+        ),
+        JudgeResult(True, "Mathe-Lernvideo", "Erklärt Kurvendiskussion.", "", cache_scope="exact"),
+    )
+    demo_mem.remember(
+        "Mathe lernen",
+        WindowSnapshot(
+            hwnd=2,
+            pid=2,
+            process_name="Valorant.exe",
+            window_title="VALORANT",
+            url="",
+            is_browser=False,
+            tab_count=None,
+            fingerprint="valorant.exe|title:valorant",
+        ),
+        JudgeResult(False, "Valorant", "Spiel lenkt vom Lernen ab.", "Schließ Valorant.", cache_scope="app"),
+    )
+    mem_dlg = GoalMemoryDialog(demo_mem, initial_goal="Mathe lernen")
+    mem_dlg.show()
+    app.processEvents()
+    mem_dlg.grab().save(str(target_dir / "memory_dialog.png"))
+    mem_dlg.close()
+
+    demo_history = getattr(monitor, "session_history", None)
+    if demo_history is not None and hasattr(demo_history, "record"):
+        demo_history.record(
+            goal="Mathe lernen",
+            focus_seconds=1945,
+            distractions=2,
+            self_corrected=1,
+            auto_closed=1,
+            target_minutes=45,
+            completed=False,
+        )
+        demo_history.record(
+            goal="Steuererklärung machen",
+            focus_seconds=1500,
+            distractions=0,
+            self_corrected=0,
+            auto_closed=0,
+            target_minutes=25,
+            completed=True,
+        )
+    hist_dlg = HistoryDialog(demo_history)
+    hist_dlg.show()
+    app.processEvents()
+    hist_dlg.grab().save(str(target_dir / "history_dialog.png"))
+    hist_dlg.close()
+
     countdown.show_warning(
         "chrome.exe  ·  Lustige Katzen-Compilation - YouTube",
         "Bitte hör auf, YouTube-Videos zu schauen, schließ den Tab und fokussier dich wieder auf Mathe lernen.",
@@ -138,20 +256,21 @@ def _render_preview(out_dir: str) -> int:
         painter.end()
     eye_sheet.save(str(target_dir / "eye_states.png"))
 
-    anim_sheet = QPixmap(668, 128)
+    anim_sheet = QPixmap(760, 128)
     anim_sheet.fill(QColor(BG_CANVAS))
     anim_painter = QPainter(anim_sheet)
     try:
         frames = [
-            ("IDLE", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("FOCUSED", 0.45, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("FOCUSED", 0.14, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("FOCUSED", 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("CHECKING", 1.0, 1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            ("WARNING", 1.0, 0.0, 0.0, 0.70, 1.0, 0.0, 0.0, 0.0, 0.25),
-            ("WARNING", 1.0, 0.0, 0.0, 0.55, 1.0, 3.2, -1.5, 0.75, 0.58),
+            ("IDLE", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("IDLE", 0.78, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+            ("FOCUSED", 0.45, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("FOCUSED", 0.14, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("FOCUSED", 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("CHECKING", 1.0, 1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            ("WARNING", 1.0, 0.0, 0.0, 0.70, 1.0, 0.0, 0.0, 0.0, 0.25, 0.0),
+            ("WARNING", 1.0, 0.0, 0.0, 0.55, 1.0, 3.2, -1.5, 0.75, 0.58, 0.0),
         ]
-        for idx, (st, lid, sp_alpha, sp_angle, ratio, al_alpha, jx, jy, gl, sw) in enumerate(frames):
+        for idx, (st, lid, sp_alpha, sp_angle, ratio, al_alpha, jx, jy, gl, sw, angry) in enumerate(frames):
             cell_rect = QRectF(10 + idx * 92, 16, 92, 96)
             badge_rect = QRectF(20 + idx * 92, 28, 72, 72)
             paint_eye_glitched(
@@ -170,6 +289,7 @@ def _render_preview(out_dir: str) -> int:
                 glitch_strength=gl,
                 glitch_seed=77,
                 shockwave=sw,
+                angry_amount=angry,
             )
     finally:
         anim_painter.end()
@@ -212,6 +332,8 @@ def main(argv: list[str] | None = None) -> int:
 
     mutex_handle = _acquire_single_instance_mutex()
     if mutex_handle is None:
+        if _bring_existing_instance_to_front():
+            return 0
         QMessageBox.information(
             None,
             APP_NAME,

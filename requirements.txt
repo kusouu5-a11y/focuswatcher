@@ -2,5 +2,6 @@ PySide6-Essentials
 edge-tts
 httpx
 uiautomation
+comtypes
 psutil
 pyinstaller

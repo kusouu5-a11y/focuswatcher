@@ -2,6 +2,13 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.5.0 (2026-12-14) – Stabilität, Multi-Monitor-UI, KI-Gedächtnis-Inspektor & Session-Verlauf
+- Exakter 1-Sekunden-Countdown & stabiler Hintergrund-Monitor: Monotone Deadline-Steuerung, 4-Worker-Pool für unterbrechungsfreie 60fps-Animationen, exponentielles KI-Fehler-Backoff und saubere Future-Invalidierung bei Pause/Stopp.
+- WASAPI-Audio & Fenster-Aktionen gehärtet: Korrekte COM-Initialisierung (MTA/RPC_E_CHANGED_MODE) verhindert fälschliche Handy-Overlay-Auslösungen bei Lernvideos; sichere Tab-Schließung prüft Vordergrund-HWND sowie Modifier-Tasten.
+- Datenschutz & Sicherheit: API-Keys werden lokal per Windows DPAPI verschlüsselt gespeichert, URLs vor dem KI-Aufruf um Tokens/Passwörter bereinigt, und der Auto-Updater prüft HTTPS-Hosts, SHA-256-Prüfsummen sowie ZIP-Limits.
+- Multi-Monitor & HiDPI-Feinschliff: Frei über alle Monitore verschiebbares Auge (mit Stromspar-Timer im Ruhezustand und kurzem mürrischem Seitenblick bei Linksklick im Ruhezustand), bildschirm-gebundene Countdown-Banner, vollflächiger Handy-Schleier über alle Bildschirme und Single-Instance-Fokus-Wiederherstellung.
+- Neue Werkzeuge im Impeccable-Stil: KI-Gedächtnis-Inspektor zum Einsehen, Umkehren und Löschen einzelner Urteile, Session-Verlauf mit Tages-Fokusscore & Ziel-Autovervollständigung sowie optionale Ziel-Dauer (25/45/60/90 Min).
+
 ## v1.4.0 (2026-12-14) – Smartes KI-Gedächtnis pro Fokus-Ziel
 - Dauerhaftes KI-Gedächtnis pro Fokus-Ziel (goal_memory.json): Einmal bewertete Spiele, Websites und Videos werden über Sessions und Neustarts hinweg gemerkt, sodass die KI nicht immer wieder neu prüfen muss.
 - Intelligente Reichweite mit Schutz für Lernplattformen: Spiele werden pro Programm (.exe), reine Unterhaltungsseiten (z. B. Twitch, TikTok, Netflix) pro Domain und YouTube Shorts pro Bereich gemerkt – gemischte Plattformen wie YouTube werden dagegen niemals pauschal gesperrt, sodass neue Mathe-Lernvideos weiterhin erkannt und erlaubt werden.
@@ -61,4 +68,3 @@ Alle Änderungen an **FocusWatcher** im Überblick:
 - Reine Cloud-KI-Bewertung ohne starren Offline-Keyword-Fallback; konkrete deutsche Warnansagen via Edge-TTS.
 - 6-Sekunden Tab-Wechsel-Puffer, Session-Cache und 30-Sekunden Auto-Close-Countdown mit Letzter-Tab-Schutz und Editor-Minimierung (Word, VS Code).
 - Verpackt als portable Windows-.exe mit System-Tray, Live-Statistik und Kollegen-ZIP.
-

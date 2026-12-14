@@ -8,7 +8,7 @@ import time
 from typing import Optional
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QMouseEvent, QPainter, QPaintEvent, QScreen
 from PySide6.QtWidgets import QMenu, QWidget
 
 from focuswatcher.ui.resources import EYE_STATE_COLORS, paint_eye_glitched
@@ -68,7 +68,7 @@ class EyeOverlayWindow(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setToolTip("FocusWatcher – Linksklick öffnet Fenster & blinzelt, Rechtsklick für Menü")
 
-        self._size = max(44, min(128, int(size)))
+        self._size = max(44, min(120, int(size)))
         self._auto_center = x < 0
         self._show_checking_yellow = bool(show_checking_yellow)
         self._state = "IDLE"
@@ -94,6 +94,9 @@ class EyeOverlayWindow(QWidget):
         self._sleep_elapsed: Optional[float] = None
         self._sleep_start_lid = 0.0
         self._blink_elapsed: Optional[float] = None
+        self._angry_peek_start: Optional[float] = None
+        self._angry_peek_elapsed: Optional[float] = None
+        self._angry_amount: float = 0.0
         self._last_tick = time.monotonic()
 
         self._drag_offset: Optional[QPoint] = None
@@ -106,9 +109,14 @@ class EyeOverlayWindow(QWidget):
         self.set_clamped_position(initial_x, y)
 
         self._anim_timer = QTimer(self)
-        self._anim_timer.setInterval(16)
+        self._anim_timer.setInterval(100)
         self._anim_timer.timeout.connect(self._advance_animation)
+        self._sync_timer_interval()
         self._anim_timer.start()
+
+        app = QGuiApplication.instance()
+        if app is not None and hasattr(app, "screenRemoved"):
+            app.screenRemoved.connect(self._on_screen_removed)
 
     def _widget_dim(self) -> int:
         return self._size + 2 * self.GLITCH_PAD
@@ -125,6 +133,7 @@ class EyeOverlayWindow(QWidget):
     def set_show_checking_yellow(self, enabled: bool) -> None:
         """Toggle whether the eye displays the yellow checking/spinner phase visually."""
         self._show_checking_yellow = bool(enabled)
+        self._sync_timer_interval()
         self.update()
 
     def trigger_blink(self) -> None:
@@ -136,6 +145,48 @@ class EyeOverlayWindow(QWidget):
             and self._lid_open > 0.3
         ):
             self._blink_elapsed = 0.0
+            self._sync_timer_interval()
+
+    def trigger_angry_peek(self) -> None:
+        """Open briefly into an irritated glare when clicked while IDLE or PAUSED."""
+        if self._state in ("IDLE", "PAUSED"):
+            self._sleep_elapsed = None
+            self._angry_peek_start = time.monotonic()
+            self._angry_peek_elapsed = 0.0
+            self._last_tick = self._angry_peek_start
+            self._sync_timer_interval()
+            self.update()
+
+    @staticmethod
+    def _screen_for_point(point: QPoint) -> Optional[QScreen]:
+        screen = QGuiApplication.screenAt(point)
+        if screen is not None:
+            return screen
+        screens = QGuiApplication.screens()
+        if not screens:
+            return QGuiApplication.primaryScreen()
+        best_screen: Optional[QScreen] = None
+        best_dist: Optional[int] = None
+        for cand in screens:
+            geom = cand.availableGeometry()
+            cx = max(geom.left(), min(point.x(), geom.left() + geom.width() - 1))
+            cy = max(geom.top(), min(point.y(), geom.top() + geom.height() - 1))
+            dist = abs(point.x() - cx) + abs(point.y() - cy)
+            if best_dist is None or dist < best_dist:
+                best_dist = dist
+                best_screen = cand
+        return best_screen or QGuiApplication.primaryScreen()
+
+    def current_screen(self) -> Optional[QScreen]:
+        """Return the screen currently hosting this eye overlay."""
+        center = self.frameGeometry().center()
+        return QGuiApplication.screenAt(center) or self.screen() or QGuiApplication.primaryScreen()
+
+    def _on_screen_removed(self, _screen: Optional[QScreen] = None) -> None:
+        if self._auto_center:
+            self.set_clamped_position(self.center_top_x(self._size), self.y())
+        else:
+            self.set_clamped_position(self.x(), self.y())
 
     @classmethod
     def center_top_x(cls, size: int) -> int:
@@ -148,18 +199,21 @@ class EyeOverlayWindow(QWidget):
         return geom.left() + (geom.width() - widget_dim) // 2
 
     def set_clamped_position(self, x: int, y: int) -> None:
-        """Move the overlay while keeping it inside the primary screen."""
+        """Move the overlay while keeping it inside the target monitor's available geometry."""
         dim = self._widget_dim()
-        screen = QGuiApplication.primaryScreen()
+        center = QPoint(x + dim // 2, y + dim // 2)
+        screen = self._screen_for_point(center)
         if screen is not None:
             geom = screen.availableGeometry()
-            x = max(geom.left(), min(x, geom.right() - dim))
-            y = max(geom.top(), min(y, geom.bottom() - dim))
+            max_x = max(geom.left(), geom.left() + geom.width() - dim)
+            max_y = max(geom.top(), geom.top() + geom.height() - dim)
+            x = max(geom.left(), min(x, max_x))
+            y = max(geom.top(), min(y, max_y))
         self.move(x, y)
 
     def set_eye_size(self, size: int) -> None:
         """Resize the permanent eye while preserving top-center alignment or center point."""
-        new_size = max(44, min(128, int(size)))
+        new_size = max(44, min(120, int(size)))
         if new_size == self._size:
             return
         old_center = self.frameGeometry().center()
@@ -193,9 +247,15 @@ class EyeOverlayWindow(QWidget):
             self._wake_elapsed = 0.0
             self._sleep_elapsed = None
             self._blink_elapsed = None
+            self._angry_peek_start = None
+            self._angry_peek_elapsed = None
+            self._angry_amount = 0.0
         elif not was_inactive and not is_active:
             self._wake_elapsed = None
             self._blink_elapsed = None
+            self._angry_peek_start = None
+            self._angry_peek_elapsed = None
+            self._angry_amount = 0.0
             self._sleep_start_lid = self._lid_open
             self._sleep_elapsed = 0.0
 
@@ -208,7 +268,32 @@ class EyeOverlayWindow(QWidget):
         if detail:
             tip = f"{tip}: {detail}"
         self.setToolTip(tip)
+        self._sync_timer_interval()
         self.update()
+
+    def _is_settled_inactive(self) -> bool:
+        vis_state = self._effective_visual_state()
+        if vis_state not in ("IDLE", "PAUSED"):
+            return False
+        if self._sleep_elapsed is not None or self._wake_elapsed is not None or self._blink_elapsed is not None or self._angry_peek_elapsed is not None:
+            return False
+        if self._lid_open > 0.001 or self._angry_amount > 0.001 or self._spinner_alpha > 0.001 or self._alert_alpha > 0.001:
+            return False
+        if abs(self._jitter_x) > 0.01 or abs(self._jitter_y) > 0.01 or self._glitch_strength > 0.001:
+            return False
+        target = EYE_STATE_COLORS.get(vis_state, EYE_STATE_COLORS["IDLE"])
+        if (
+            abs(self._current_color.red() - target.red()) > 1
+            or abs(self._current_color.green() - target.green()) > 1
+            or abs(self._current_color.blue() - target.blue()) > 1
+        ):
+            return False
+        return True
+
+    def _sync_timer_interval(self) -> None:
+        desired = 100 if self._is_settled_inactive() else 16
+        if self._anim_timer.interval() != desired:
+            self._anim_timer.setInterval(desired)
 
     def set_countdown(self, remaining: int, total: int) -> None:
         """Update countdown ring progress during an active warning."""
@@ -253,13 +338,42 @@ class EyeOverlayWindow(QWidget):
                     self._glitch_cooldown = self._rng.uniform(0.32, 0.60)
         else:
             self._shockwave_phase = 0.0
-            self._jitter_x = _lerp(self._jitter_x, 0.0, min(1.0, dt * 18.0))
-            self._jitter_y = _lerp(self._jitter_y, 0.0, min(1.0, dt * 18.0))
+            if self._angry_peek_elapsed is None:
+                self._jitter_x = _lerp(self._jitter_x, 0.0, min(1.0, dt * 18.0))
+                self._jitter_y = _lerp(self._jitter_y, 0.0, min(1.0, dt * 18.0))
             self._glitch_strength = _lerp(self._glitch_strength, 0.0, min(1.0, dt * 18.0))
 
         # Eyelid timeline: blink + slow close at end, wake open + blink at start, click-blink only in between.
         if is_inactive:
-            if self._sleep_elapsed is not None:
+            if self._angry_peek_elapsed is not None:
+                a = self._angry_peek_elapsed + dt
+                self._angry_peek_elapsed = a
+                if a < 0.22:
+                    p = _ease_out_cubic(a / 0.22)
+                    self._lid_open = _lerp(0.0, 0.78, p)
+                    self._angry_amount = p
+                    self._jitter_x = self._rng.uniform(-1.1, 1.1) * (1.0 - 0.4 * p)
+                    self._jitter_y = self._rng.uniform(-0.6, 0.6) * (1.0 - 0.4 * p)
+                elif a < 0.92:
+                    self._lid_open = 0.78
+                    self._angry_amount = 1.0
+                    self._jitter_x = _lerp(self._jitter_x, 0.0, min(1.0, dt * 16.0))
+                    self._jitter_y = _lerp(self._jitter_y, 0.0, min(1.0, dt * 16.0))
+                elif a < 1.35:
+                    p = _ease_in_out_cubic((a - 0.92) / 0.43)
+                    self._lid_open = _lerp(0.78, 0.0, p)
+                    self._angry_amount = _lerp(1.0, 0.0, p)
+                    self._jitter_x = 0.0
+                    self._jitter_y = 0.0
+                else:
+                    self._lid_open = 0.0
+                    self._angry_amount = 0.0
+                    self._jitter_x = 0.0
+                    self._jitter_y = 0.0
+                    self._angry_peek_elapsed = None
+                    self._angry_peek_start = None
+            elif self._sleep_elapsed is not None:
+                self._angry_amount = 0.0
                 s = self._sleep_elapsed + dt
                 self._sleep_elapsed = s
                 if s < 0.10:
@@ -278,7 +392,9 @@ class EyeOverlayWindow(QWidget):
                     self._sleep_elapsed = None
             else:
                 self._lid_open = 0.0
+                self._angry_amount = 0.0
         elif self._wake_elapsed is not None:
+            self._angry_amount = 0.0
             t = self._wake_elapsed + dt
             self._wake_elapsed = t
             if t < 0.55:
@@ -306,6 +422,8 @@ class EyeOverlayWindow(QWidget):
                 self._blink_elapsed = None
         else:
             self._lid_open = _lerp(self._lid_open, 1.0, min(1.0, dt * 10.0))
+
+        self._sync_timer_interval()
 
     def _advance_animation(self) -> None:
         now = time.monotonic()
@@ -339,6 +457,7 @@ class EyeOverlayWindow(QWidget):
                 glitch_seed=self._glitch_seed,
                 shockwave=self._shockwave_phase,
                 accent_override=self._current_color,
+                angry_amount=self._angry_amount,
             )
         finally:
             painter.end()
@@ -373,7 +492,10 @@ class EyeOverlayWindow(QWidget):
             if was_moved:
                 self.position_changed.emit(self.x(), self.y())
             else:
-                self.trigger_blink()
+                if self._state in ("IDLE", "PAUSED"):
+                    self.trigger_angry_peek()
+                else:
+                    self.trigger_blink()
                 self.open_requested.emit()
             event.accept()
 
@@ -398,6 +520,9 @@ class EyeOverlayWindow(QWidget):
                 background-color: #212B26;
                 color: #34D399;
             }
+            QMenu::item:disabled {
+                color: #6E7E75;
+            }
             QMenu::separator {
                 height: 1px;
                 background: #242F29;
@@ -411,6 +536,7 @@ class EyeOverlayWindow(QWidget):
 
         pause_label = "Fortsetzen" if self._state == "PAUSED" else "Pausieren"
         pause_act = QAction(pause_label, menu)
+        pause_act.setEnabled(self._state != "IDLE")
         pause_act.triggered.connect(self.pause_toggled.emit)
         menu.addAction(pause_act)
 

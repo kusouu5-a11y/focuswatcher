@@ -28,21 +28,43 @@ EYE_STATE_COLORS: dict[str, QColor] = {
 }
 
 
-def _build_eye_path(ecx: float, ecy: float, eye_w: float, eye_h: float) -> QPainterPath:
-    left = QPointF(ecx - eye_w * 0.5, ecy)
-    right = QPointF(ecx + eye_w * 0.5, ecy)
+def _build_eye_path(
+    ecx: float,
+    ecy: float,
+    eye_w: float,
+    eye_h: float,
+    angry_amount: float = 0.0,
+) -> QPainterPath:
+    a = max(0.0, min(1.0, float(angry_amount)))
+    corner_lift = eye_h * 0.24 * a
+    corner_y = ecy - corner_lift
+    top_ctrl_y = (ecy - eye_h) + eye_h * 0.88 * a
+    bot_ctrl_y = ecy + eye_h * (1.0 - 0.04 * a)
+
+    left = QPointF(ecx - eye_w * 0.5, corner_y)
+    right = QPointF(ecx + eye_w * 0.5, corner_y)
     path = QPainterPath(left)
     path.cubicTo(
-        QPointF(ecx - eye_w * 0.22, ecy - eye_h),
-        QPointF(ecx + eye_w * 0.22, ecy - eye_h),
+        QPointF(ecx - eye_w * 0.22, top_ctrl_y),
+        QPointF(ecx + eye_w * 0.22, top_ctrl_y),
         right,
     )
     path.cubicTo(
-        QPointF(ecx + eye_w * 0.22, ecy + eye_h),
-        QPointF(ecx - eye_w * 0.22, ecy + eye_h),
+        QPointF(ecx + eye_w * 0.22, bot_ctrl_y),
+        QPointF(ecx - eye_w * 0.22, bot_ctrl_y),
         left,
     )
     return path
+
+
+def _lerp_qcolor(c1: QColor, c2: QColor, t: float) -> QColor:
+    f = max(0.0, min(1.0, float(t)))
+    return QColor(
+        int(round(c1.red() + (c2.red() - c1.red()) * f)),
+        int(round(c1.green() + (c2.green() - c1.green()) * f)),
+        int(round(c1.blue() + (c2.blue() - c1.blue()) * f)),
+        int(round(c1.alpha() + (c2.alpha() - c1.alpha()) * f)),
+    )
 
 
 def paint_eye_badge(
@@ -59,6 +81,7 @@ def paint_eye_badge(
     jitter_y: float = 0.0,
     glitch_strength: float = 0.0,
     accent_override: Optional[QColor] = None,
+    angry_amount: float = 0.0,
 ) -> None:
     """Paint an animated botanical-emerald or state-colored eye badge."""
     del jitter_x, jitter_y, glitch_strength
@@ -68,10 +91,13 @@ def paint_eye_badge(
     size = min(rect.width(), rect.height())
     radius = size * 0.43
 
-    accent = QColor(accent_override) if accent_override is not None else QColor(
+    angry_a = max(0.0, min(1.0, float(angry_amount)))
+    base_accent = QColor(accent_override) if accent_override is not None else QColor(
         EYE_STATE_COLORS.get(state, EYE_STATE_COLORS["FOCUSED"])
     )
+    accent = _lerp_qcolor(base_accent, QColor("#EF4444"), angry_a) if angry_a > 0.0 else base_accent
     is_inactive = state in ("PAUSED", "IDLE")
+    effective_active = (not is_inactive) or angry_a > 0.05
     if lid_open is None:
         lid_open = 0.0 if is_inactive else 1.0
     lid_open = max(0.0, min(1.0, float(lid_open)))
@@ -79,7 +105,7 @@ def paint_eye_badge(
     alert_alpha = max(0.0, min(1.0, float(alert_alpha)))
 
     # Subtle ambient halo (scaled gently by lid openness).
-    halo_alpha = int((24 if is_inactive else 42 + 24 * lid_open) + pulse * (24 if not is_inactive else 6))
+    halo_alpha = int((24 if not effective_active else 42 + 24 * lid_open) + pulse * (24 if effective_active else 6))
     halo_color = QColor(accent)
     halo_color.setAlpha(halo_alpha)
     halo = QRadialGradient(QPointF(cx, cy), size * 0.50)
@@ -93,7 +119,7 @@ def paint_eye_badge(
     bg_rect = QRectF(cx - radius, cy - radius, radius * 2, radius * 2)
     painter.setBrush(QColor(13, 17, 15, 240))
     border_color = QColor(accent)
-    border_color.setAlpha(185 if not is_inactive else 110)
+    border_color.setAlpha(185 if effective_active else 110)
     painter.setPen(QPen(border_color, max(1.2, size * 0.030)))
     painter.drawEllipse(bg_rect)
 
@@ -129,37 +155,75 @@ def paint_eye_badge(
         return
 
     eye_h = radius * (0.05 + 0.72 * lid_open)
-    eye_path = _build_eye_path(cx, cy, eye_w, eye_h)
+    eye_path = _build_eye_path(cx, cy, eye_w, eye_h, angry_amount=angry_a)
 
-    sclera_color = QColor("#EDF2EF") if not is_inactive else QColor("#CBD5CE")
-    painter.setPen(QPen(QColor(237, 242, 239, 175), max(1.0, size * 0.022)))
+    sclera_color = _lerp_qcolor(QColor("#CBD5CE"), QColor("#EDF2EF"), 1.0 if not is_inactive else angry_a)
+    sclera_border = _lerp_qcolor(QColor(237, 242, 239, 175), QColor(248, 113, 113, 215), angry_a)
+    painter.setPen(QPen(sclera_border, max(1.0, size * 0.022)))
     painter.setBrush(sclera_color)
     painter.drawPath(eye_path)
+
+    # Subtle curved furrowed brow crease just above center lid during angry glare.
+    if angry_a > 0.05 and lid_open > 0.2:
+        brow_w = eye_w * 0.36
+        brow_path = QPainterPath(QPointF(cx - brow_w * 0.5, cy - eye_h * 0.58))
+        brow_path.quadTo(
+            QPointF(cx, cy - eye_h * 0.24),
+            QPointF(cx + brow_w * 0.5, cy - eye_h * 0.58),
+        )
+        brow_pen = QPen(
+            QColor(248, 113, 113, int(225 * angry_a)),
+            max(1.3, size * 0.028),
+            Qt.SolidLine,
+            Qt.RoundCap,
+        )
+        painter.setPen(brow_pen)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(brow_path)
 
     # Clip iris and pupil cleanly inside animated eyelid contour.
     painter.save()
     painter.setClipPath(eye_path)
 
-    iris_r = radius * 0.37
-    iris_grad = QRadialGradient(QPointF(cx, cy), iris_r)
+    iris_cy = cy + eye_h * 0.10 * angry_a
+    iris_r = radius * (0.37 - 0.03 * angry_a)
+    iris_grad = QRadialGradient(QPointF(cx, iris_cy), iris_r)
     iris_grad.setColorAt(0.0, accent.lighter(132))
     iris_grad.setColorAt(0.68, accent)
     iris_grad.setColorAt(1.0, accent.darker(155))
     painter.setPen(Qt.NoPen)
     painter.setBrush(iris_grad)
-    painter.drawEllipse(QPointF(cx, cy), iris_r, iris_r)
+    painter.drawEllipse(QPointF(cx, iris_cy), iris_r, iris_r)
 
     special_pupil = max(spinner_alpha, alert_alpha)
     pupil_r = iris_r * (0.46 + 0.16 * special_pupil)
     pupil_alpha = int(255 * (1.0 - 0.12 * spinner_alpha))
     painter.setBrush(QColor(9, 13, 11, pupil_alpha))
-    painter.drawEllipse(QPointF(cx, cy), pupil_r, pupil_r)
+    if angry_a > 0.02:
+        slit_rx = pupil_r * (1.0 - 0.45 * angry_a)
+        slit_ry = iris_r * (0.46 + 0.54 * angry_a)
+        if angry_a >= 0.35:
+            slit_path = QPainterPath(QPointF(cx, iris_cy - slit_ry))
+            slit_path.quadTo(
+                QPointF(cx + slit_rx * 1.45, iris_cy),
+                QPointF(cx, iris_cy + slit_ry),
+            )
+            slit_path.quadTo(
+                QPointF(cx - slit_rx * 1.45, iris_cy),
+                QPointF(cx, iris_cy - slit_ry),
+            )
+            painter.drawPath(slit_path)
+        else:
+            painter.drawEllipse(QPointF(cx, iris_cy), slit_rx, slit_ry)
+    else:
+        painter.drawEllipse(QPointF(cx, iris_cy), pupil_r, pupil_r)
 
-    if special_pupil < 0.98:
+    if special_pupil < 0.98 and angry_a < 0.85:
         glint_r = max(1.2, iris_r * 0.22)
-        glint_alpha = int(235 * (1.0 - special_pupil))
-        painter.setBrush(QColor(255, 255, 255, glint_alpha))
-        painter.drawEllipse(QPointF(cx - iris_r * 0.28, cy - iris_r * 0.28), glint_r, glint_r)
+        glint_alpha = int(235 * (1.0 - special_pupil) * (1.0 - angry_a))
+        if glint_alpha > 4:
+            painter.setBrush(QColor(255, 255, 255, glint_alpha))
+            painter.drawEllipse(QPointF(cx - iris_r * 0.28, iris_cy - iris_r * 0.28), glint_r, glint_r)
 
     # Dotted loading spinner inside the pupil while AI thinks.
     if spinner_alpha > 0.02:
@@ -218,6 +282,7 @@ def paint_eye_glitched(
     glitch_seed: int = 0,
     shockwave: float = 0.0,
     accent_override: Optional[QColor] = None,
+    angry_amount: float = 0.0,
 ) -> None:
     """Render the eye badge with crisp whole-badge shake, radar shockwave ring, and clean micro-echo."""
     del glitch_seed
@@ -241,9 +306,17 @@ def paint_eye_glitched(
 
     # Subtle, ultra-clean whole-badge echo only on snappy twitch peaks (no torn pixels).
     if glitch_strength > 0.2:
-        cw = max(1, int(round(canvas_rect.width())))
-        ch = max(1, int(round(canvas_rect.height())))
+        dpr = 1.0
+        device = painter.device()
+        if device is not None:
+            try:
+                dpr = max(1.0, float(device.devicePixelRatioF()))
+            except Exception:
+                dpr = 1.0
+        cw = max(1, int(round(canvas_rect.width() * dpr)))
+        ch = max(1, int(round(canvas_rect.height() * dpr)))
         base_pix = QPixmap(cw, ch)
+        base_pix.setDevicePixelRatio(dpr)
         base_pix.fill(Qt.transparent)
         buf_painter = QPainter(base_pix)
         try:
@@ -264,6 +337,7 @@ def paint_eye_glitched(
                 spinner_angle=spinner_angle,
                 alert_alpha=alert_alpha,
                 accent_override=accent_override,
+                angry_amount=angry_amount,
             )
         finally:
             buf_painter.end()
@@ -290,6 +364,7 @@ def paint_eye_glitched(
         spinner_angle=spinner_angle,
         alert_alpha=alert_alpha,
         accent_override=accent_override,
+        angry_amount=angry_amount,
     )
 
 

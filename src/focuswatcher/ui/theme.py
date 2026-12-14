@@ -264,4 +264,48 @@ def build_stylesheet() -> str:
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
         height: 0px;
     }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+        background: transparent;
+    }}
+    QScrollBar:horizontal {{
+        background: transparent;
+        height: 8px;
+        margin: 2px 4px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {BORDER_STRONG};
+        border-radius: 4px;
+        min-width: 28px;
+    }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+        width: 0px;
+    }}
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+        background: transparent;
+    }}
+    QToolTip {{
+        background-color: {BG_ELEVATED};
+        color: {TEXT_PRIMARY};
+        border: 1px solid {BORDER_STRONG};
+        border-radius: 6px;
+        padding: 4px 8px;
+        font-family: {FONT_UI};
+        font-size: 12px;
+    }}
+    QListView {{
+        background-color: {BG_SURFACE};
+        color: {TEXT_PRIMARY};
+        border: 1px solid {BORDER_STRONG};
+        border-radius: 8px;
+        padding: 4px;
+        outline: none;
+    }}
+    QListView::item {{
+        padding: 6px 10px;
+        border-radius: 6px;
+    }}
+    QListView::item:selected, QListView::item:hover {{
+        background-color: {BG_HOVER};
+        color: {ACCENT_EMERALD};
+    }}
     """

@@ -17,6 +17,18 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.5.0",
+        date="2026-12-14",
+        title="Stabilität, Multi-Monitor-UI, KI-Gedächtnis-Inspektor & Session-Verlauf",
+        changes=(
+            "Exakter 1-Sekunden-Countdown & stabiler Hintergrund-Monitor: Monotone Deadline-Steuerung, 4-Worker-Pool für unterbrechungsfreie 60fps-Animationen, exponentielles KI-Fehler-Backoff und saubere Future-Invalidierung bei Pause/Stopp.",
+            "WASAPI-Audio & Fenster-Aktionen gehärtet: Korrekte COM-Initialisierung (MTA/RPC_E_CHANGED_MODE) verhindert fälschliche Handy-Overlay-Auslösungen bei Lernvideos; sichere Tab-Schließung prüft Vordergrund-HWND sowie Modifier-Tasten.",
+            "Datenschutz & Sicherheit: API-Keys werden lokal per Windows DPAPI verschlüsselt gespeichert, URLs vor dem KI-Aufruf um Tokens/Passwörter bereinigt, und der Auto-Updater prüft HTTPS-Hosts, SHA-256-Prüfsummen sowie ZIP-Limits.",
+            "Multi-Monitor & HiDPI-Feinschliff: Frei über alle Monitore verschiebbares Auge (mit Stromspar-Timer im Ruhezustand und kurzem mürrischem Seitenblick bei Linksklick im Ruhezustand), bildschirm-gebundene Countdown-Banner, vollflächiger Handy-Schleier über alle Bildschirme und Single-Instance-Fokus-Wiederherstellung.",
+            "Neue Werkzeuge im Impeccable-Stil: KI-Gedächtnis-Inspektor zum Einsehen, Umkehren und Löschen einzelner Urteile, Session-Verlauf mit Tages-Fokusscore & Ziel-Autovervollständigung sowie optionale Ziel-Dauer (25/45/60/90 Min).",
+        ),
+    ),
+    ChangelogEntry(
         version="1.4.0",
         date="2026-12-14",
         title="Smartes KI-Gedächtnis pro Fokus-Ziel",

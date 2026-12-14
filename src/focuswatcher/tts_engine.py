@@ -7,7 +7,6 @@ import ctypes
 import shutil
 import tempfile
 import threading
-import time
 import uuid
 from pathlib import Path
 from typing import Callable, Optional
@@ -41,7 +40,8 @@ def _play_mp3_file(mp3_path: Path, stop_event: threading.Event, volume_percent: 
             status_err, mode = _mci_send(f"status {alias} mode")
             if status_err != 0 or mode.strip().lower() != "playing":
                 break
-            time.sleep(0.05)
+            if stop_event.wait(0.05):
+                break
 
         if stop_event.is_set():
             _mci_send(f"stop {alias}")
@@ -75,9 +75,10 @@ class TTSEngine:
         if not clean_text:
             return
 
-        self.stop()
         stop_event = threading.Event()
         with self._lock:
+            if self._stop_event is not None:
+                self._stop_event.set()
             self._stop_event = stop_event
             worker = threading.Thread(
                 target=self._run_utterance,
@@ -126,13 +127,12 @@ class TTSEngine:
             mp3_path.unlink(missing_ok=True)
 
     def stop(self) -> None:
-        """Interrupt active speech playback immediately."""
+        """Interrupt active speech playback immediately without blocking the caller."""
         with self._lock:
             if self._stop_event is not None:
                 self._stop_event.set()
-            worker = self._worker
-        if worker and worker.is_alive() and worker is not threading.current_thread():
-            worker.join(timeout=0.5)
+            self._stop_event = None
+            self._worker = None
 
     @staticmethod
     def cleanup_temp_dir() -> None:

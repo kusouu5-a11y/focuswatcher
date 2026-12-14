@@ -83,6 +83,7 @@ class ChangelogDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         body_widget = QWidget()
         body_layout = QVBoxLayout(body_widget)
@@ -156,6 +157,7 @@ class ChangelogDialog(QDialog):
         top_row.addWidget(ver_lbl)
 
         title_lbl = QLabel(entry.title)
+        title_lbl.setWordWrap(True)
         title_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 14px; font-weight: 700;")
         top_row.addWidget(title_lbl, 1)
 

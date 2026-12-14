@@ -24,6 +24,10 @@ _IID_IAudioSessionControl2 = GUID("{BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D}")
 _IID_IAudioMeterInformation = GUID("{C02216F6-8C67-4B5B-9D00-D008E73E0064}")
 
 _AUDIO_SESSION_STATE_ACTIVE = 1
+_COINIT_MULTITHREADED = 0x0
+_S_OK = 0
+_S_FALSE = 1
+_RPC_E_CHANGED_MODE = 0x80010106
 
 
 class _LASTINPUTINFO(Structure):
@@ -187,10 +191,21 @@ def has_active_media_audio(
 ) -> bool:
     """Return True if any non-ignored process is currently outputting audio via WASAPI."""
     ignored_lower = {app.strip().lower() for app in ignored_apps if app and app.strip()}
+    ole32 = ctypes.windll.ole32
     try:
-        comtypes.CoInitialize()
+        hr = ole32.CoInitializeEx(c_void_p(0), c_uint32(_COINIT_MULTITHREADED))
     except Exception:
         return False
+
+    hr_u32 = int(hr) & 0xFFFFFFFF
+    if hr_u32 in (_S_OK, _S_FALSE):
+        should_uninit = True
+    elif hr_u32 == _RPC_E_CHANGED_MODE:
+        # Thread already initialized COM in another apartment mode; do not uninitialize it.
+        should_uninit = False
+    else:
+        return False
+
     try:
         enum = comtypes.CoCreateInstance(
             _CLSID_MMDeviceEnumerator, _IMMDeviceEnumerator, CLSCTX_ALL
@@ -202,31 +217,35 @@ def has_active_media_audio(
         sess_enum = mgr.GetSessionEnumerator()
         count = sess_enum.GetCount()
         for idx in range(count):
-            ctl = sess_enum.GetSession(idx)
-            if ctl.GetState() != _AUDIO_SESSION_STATE_ACTIVE:
-                continue
-            ctl2 = ctl.QueryInterface(_IAudioSessionControl2)
-            pid = int(ctl2.GetProcessId())
-            if pid == 0:
-                continue
-            if ignored_lower:
-                try:
-                    proc_name = psutil.Process(pid).name().lower()
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    proc_name = ""
-                if proc_name in ignored_lower:
+            try:
+                ctl = sess_enum.GetSession(idx)
+                if not ctl or ctl.GetState() != _AUDIO_SESSION_STATE_ACTIVE:
                     continue
-            peak = float(ctl.QueryInterface(_IAudioMeterInformation).GetPeakValue())
-            if peak > peak_threshold:
-                return True
+                ctl2 = ctl.QueryInterface(_IAudioSessionControl2)
+                pid = int(ctl2.GetProcessId())
+                if pid == 0:
+                    continue
+                if ignored_lower:
+                    try:
+                        proc_name = psutil.Process(pid).name().lower()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                        proc_name = ""
+                    if proc_name in ignored_lower:
+                        continue
+                peak = float(ctl.QueryInterface(_IAudioMeterInformation).GetPeakValue())
+                if peak > peak_threshold:
+                    return True
+            except Exception:
+                continue
         return False
     except Exception:
         return False
     finally:
-        try:
-            comtypes.CoUninitialize()
-        except Exception:
-            pass
+        if should_uninit:
+            try:
+                ole32.CoUninitialize()
+            except Exception:
+                pass
 
 
 class IdlePhoneWatcher:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import sys
 import tempfile
@@ -10,14 +11,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QColor
+from PySide6.QtCore import QStringListModel, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QCloseEvent, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QCompleter,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -56,6 +58,8 @@ from focuswatcher.updater import (
 from focuswatcher.ui.changelog_dialog import ChangelogDialog
 from focuswatcher.ui.countdown_overlay import CountdownOverlay
 from focuswatcher.ui.eye_overlay import EyeOverlayWindow
+from focuswatcher.ui.history_dialog import HistoryDialog
+from focuswatcher.ui.memory_dialog import GoalMemoryDialog
 from focuswatcher.ui.phone_ban_overlay import PhoneBanOverlay
 from focuswatcher.ui.resources import create_app_icon, render_eye_pixmap
 from focuswatcher.ui.theme import (
@@ -132,6 +136,7 @@ class _UpdateDownloadThread(QThread):
                 self._release.download_url,
                 zip_path,
                 progress_cb=self.progress.emit,
+                sha256_url=getattr(self._release, "sha256_url", ""),
             )
             self.status_text.emit(f"Entpacke Update {self._release.tag_name}...")
             payload_dir = extract_update_zip(zip_path, extract_dir)
@@ -143,6 +148,8 @@ class _UpdateDownloadThread(QThread):
 
 class MainWindow(QMainWindow):
     """Primary Impeccable control window for FocusWatcher."""
+
+    _test_voice_error = Signal(str)
 
     def __init__(
         self,
@@ -165,6 +172,9 @@ class MainWindow(QMainWindow):
         self._update_check_thread: Optional[_UpdateCheckThread] = None
         self._update_dl_thread: Optional[_UpdateDownloadThread] = None
         self._available_release: Optional[ReleaseInfo] = None
+        self._pending_update_payload: Optional[str] = None
+        self._active_target_minutes: int = 0
+        self._save_feedback_seq: int = 0
 
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
         self.setMinimumSize(720, 680)
@@ -195,8 +205,12 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._build_settings_view())
 
         self._setup_tray(icon)
+        self._setup_shortcuts()
         self._wire_signals()
+        self._refresh_header_subtitle()
         self._refresh_api_banner()
+        self._refresh_goal_suggestions()
+        self._refresh_today_summary()
         self._on_state_changed("IDLE", "Bereit für dein Fokus-Ziel.")
 
         if show_eye:
@@ -244,9 +258,9 @@ class MainWindow(QMainWindow):
         title_row.addStretch(1)
         title_col.addLayout(title_row)
 
-        sub_lbl = QLabel("KI-Fokus-Assistent · Gemini 4 Hydrogen")
-        sub_lbl.setStyleSheet(f"font-size: 11.5px; color: {TEXT_SECONDARY};")
-        title_col.addWidget(sub_lbl)
+        self._header_sub_lbl = QLabel(self._format_model_subtitle())
+        self._header_sub_lbl.setStyleSheet(f"font-size: 11.5px; color: {TEXT_SECONDARY};")
+        title_col.addWidget(self._header_sub_lbl)
         header.addLayout(title_col)
 
         header.addStretch(1)
@@ -347,7 +361,21 @@ class MainWindow(QMainWindow):
         self._goal_input.setPlaceholderText("z.B. Mathe lernen, Steuererklärung machen, Hausarbeit schreiben...")
         self._goal_input.setText(self.config.last_goal)
         self._goal_input.returnPressed.connect(self._on_start_or_stop)
+
+        self._goal_completer_model = QStringListModel(self)
+        self._goal_completer = QCompleter(self._goal_completer_model, self)
+        self._goal_completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self._goal_completer.setFilterMode(Qt.MatchContains)
+        self._goal_completer.setCompletionMode(QCompleter.PopupCompletion)
+        self._goal_input.setCompleter(self._goal_completer)
         input_row.addWidget(self._goal_input, 1)
+
+        self._duration_combo = QComboBox()
+        self._duration_combo.setToolTip("Optionale Ziel-Dauer für diesen Fokus-Block")
+        for label, mins in (("Offen", 0), ("25 Min", 25), ("45 Min", 45), ("60 Min", 60), ("90 Min", 90)):
+            self._duration_combo.addItem(label, mins)
+        self._duration_combo.setMinimumWidth(92)
+        input_row.addWidget(self._duration_combo)
 
         self._start_btn = QPushButton("Fokus starten")
         self._start_btn.setObjectName("PrimaryBtn")
@@ -422,14 +450,33 @@ class MainWindow(QMainWindow):
 
         # Activity feed.
         feed_header = QHBoxLayout()
+        feed_header.setSpacing(6)
         feed_lbl = QLabel("AKTIVITÄTSPROTOKOLL")
         feed_lbl.setProperty("class", "Overline")
         feed_header.addWidget(feed_lbl)
+
+        self._today_chip = QLabel("Heute: 0 Min · 0 Sessions")
+        self._today_chip.setStyleSheet(
+            f"background-color: {BG_ELEVATED}; color: {ACCENT_EMERALD}; "
+            f"border: 1px solid {BORDER_HAIRLINE}; border-radius: 6px; "
+            f"padding: 2px 8px; font-family: {FONT_MONO}; font-size: 11px; font-weight: 600;"
+        )
+        feed_header.addWidget(self._today_chip)
         feed_header.addStretch(1)
+
+        history_btn = QPushButton("Verlauf")
+        history_btn.setObjectName("GhostBtn")
+        history_btn.clicked.connect(self._open_history_dialog)
+        feed_header.addWidget(history_btn)
+
+        memory_btn = QPushButton("KI-Gedächtnis")
+        memory_btn.setObjectName("GhostBtn")
+        memory_btn.clicked.connect(self._open_memory_dialog)
+        feed_header.addWidget(memory_btn)
 
         reset_overrides_btn = QPushButton("Ziel-Gedächtnis zurücksetzen")
         reset_overrides_btn.setObjectName("GhostBtn")
-        reset_overrides_btn.clicked.connect(self.monitor.clear_session_overrides)
+        reset_overrides_btn.clicked.connect(self._on_clear_goal_overrides)
         feed_header.addWidget(reset_overrides_btn)
         layout.addLayout(feed_header)
 
@@ -464,6 +511,7 @@ class MainWindow(QMainWindow):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         container = QWidget()
         layout = QVBoxLayout(container)
@@ -675,9 +723,12 @@ class MainWindow(QMainWindow):
             f"Gelernte KI-Urteile (alle Ziele): {self.monitor.goal_memory_count}"
         )
         self._memory_count_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px;")
+        manage_mem_btn = QPushButton("KI-Gedächtnis verwalten")
+        manage_mem_btn.clicked.connect(self._open_memory_dialog)
         clear_mem_btn = QPushButton("Gesamtes KI-Gedächtnis leeren")
         clear_mem_btn.clicked.connect(self._on_clear_all_memory)
         memory_row.addWidget(self._memory_count_lbl, 1)
+        memory_row.addWidget(manage_mem_btn)
         memory_row.addWidget(clear_mem_btn)
         layout.addLayout(memory_row)
 
@@ -730,6 +781,12 @@ class MainWindow(QMainWindow):
         layout.addLayout(upd_grid)
 
         save_row = QHBoxLayout()
+        save_row.setSpacing(12)
+        self._save_feedback_lbl = QLabel("")
+        self._save_feedback_lbl.setStyleSheet(
+            f"color: {ACCENT_EMERALD}; font-size: 12.5px; font-weight: 600;"
+        )
+        save_row.addWidget(self._save_feedback_lbl)
         save_row.addStretch(1)
         save_btn = QPushButton("Einstellungen speichern")
         save_btn.setObjectName("PrimaryBtn")
@@ -770,6 +827,14 @@ class MainWindow(QMainWindow):
         self._tray.activated.connect(self._on_tray_activated)
         self._tray.show()
 
+    def _setup_shortcuts(self) -> None:
+        pause_sc = QShortcut(QKeySequence("Ctrl+P"), self)
+        pause_sc.activated.connect(self.monitor.toggle_pause)
+        settings_sc = QShortcut(QKeySequence("Ctrl+,"), self)
+        settings_sc.activated.connect(
+            lambda: self.switch_tab(1 if self._stack.currentIndex() == 0 else 0)
+        )
+
     def _wire_signals(self) -> None:
         self.monitor.state_changed.connect(self._on_state_changed)
         self.monitor.window_updated.connect(self._on_window_updated)
@@ -785,11 +850,19 @@ class MainWindow(QMainWindow):
         self.monitor.phone_reminder_show.connect(lambda: self.phone_overlay.show_animation(0.0))
         self.monitor.phone_reminder_hide.connect(self.phone_overlay.dismiss)
         self.monitor.memory_updated.connect(self._on_memory_updated)
+        if hasattr(self.monitor, "tts_error"):
+            self.monitor.tts_error.connect(self._on_tts_error)
+        if hasattr(self.monitor, "session_completed"):
+            self.monitor.session_completed.connect(self._on_session_completed)
+        self._test_voice_error.connect(self._on_tts_error)
 
         self.eye_overlay.open_requested.connect(self.bring_to_front)
         self.eye_overlay.pause_toggled.connect(self.monitor.toggle_pause)
         self.eye_overlay.position_changed.connect(self._on_eye_moved)
         self.eye_overlay.quit_requested.connect(self.quit_application)
+
+        if hasattr(self.phone_overlay, "dismissed") and hasattr(self.monitor, "on_phone_overlay_dismissed"):
+            self.phone_overlay.dismissed.connect(self.monitor.on_phone_overlay_dismissed)
 
         self.countdown_overlay.proof_requested.connect(self._on_proof_requested)
         self.countdown_overlay.close_now_clicked.connect(self.monitor.close_current_warning_now)
@@ -819,8 +892,100 @@ class MainWindow(QMainWindow):
     def _on_phone_reminder_toggled(self, enabled: bool) -> None:
         self._phone_minutes_spin.setEnabled(enabled)
 
+    def _format_model_subtitle(self) -> str:
+        model = (self.config.model or "").strip() or "gemini-4-hydrogen"
+        if self.config.provider == "gemini" and model == "gemini-4-hydrogen":
+            return "KI-Fokus-Assistent · Gemini 4 Hydrogen"
+        return f"KI-Fokus-Assistent · {model}"
+
+    def _refresh_header_subtitle(self) -> None:
+        if hasattr(self, "_header_sub_lbl"):
+            self._header_sub_lbl.setText(self._format_model_subtitle())
+
+    def _refresh_goal_suggestions(self) -> None:
+        suggestions: list[str] = []
+        seen: set[str] = set()
+
+        def _add(goal: str) -> None:
+            clean = (goal or "").strip()
+            norm = " ".join(clean.lower().split())
+            if clean and norm not in seen:
+                seen.add(norm)
+                suggestions.append(clean)
+
+        history = getattr(self.monitor, "session_history", None)
+        if history is not None and hasattr(history, "recent_goals"):
+            for g in history.recent_goals():
+                _add(g)
+        goal_mem = getattr(self.monitor, "goal_memory", None)
+        if goal_mem is not None and hasattr(goal_mem, "list_goals"):
+            for g in goal_mem.list_goals():
+                _add(g)
+        _add(self.config.last_goal)
+        self._goal_completer_model.setStringList(suggestions)
+
+    def _refresh_today_summary(self) -> None:
+        history = getattr(self.monitor, "session_history", None)
+        summary = history.today_summary() if (history is not None and hasattr(history, "today_summary")) else {}
+        summary = summary or {}
+        secs = int(summary.get("focus_seconds", 0) or 0)
+        mins = int(summary.get("focus_minutes", secs // 60) or 0)
+        sessions = int(summary.get("sessions", 0) or 0)
+        self._today_chip.setText(f"Heute: {mins} Min · {sessions} Sessions")
+
     def _on_memory_updated(self, count: int) -> None:
         self._memory_count_lbl.setText(f"Gelernte KI-Urteile (alle Ziele): {count}")
+        self._refresh_goal_suggestions()
+
+    def _on_clear_goal_overrides(self) -> None:
+        typed_goal = self._goal_input.text().strip()
+        try:
+            sig = inspect.signature(self.monitor.clear_session_overrides)
+            if "goal_override" in sig.parameters:
+                self.monitor.clear_session_overrides(goal_override=typed_goal)
+                return
+        except (TypeError, ValueError):
+            pass
+        self.monitor.clear_session_overrides()
+
+    def _on_memory_dialog_changed(self) -> None:
+        if hasattr(self.monitor, "notify_memory_changed"):
+            self.monitor.notify_memory_changed()
+        else:
+            self._on_memory_updated(self.monitor.goal_memory_count)
+
+    def _open_memory_dialog(self) -> None:
+        goal_mem = getattr(self.monitor, "goal_memory", None)
+        if goal_mem is None:
+            return
+        dlg = GoalMemoryDialog(
+            goal_memory=goal_mem,
+            initial_goal=self._goal_input.text().strip(),
+            on_changed=self._on_memory_dialog_changed,
+            parent=self,
+        )
+        dlg.exec()
+
+    def _open_history_dialog(self) -> None:
+        history = getattr(self.monitor, "session_history", None)
+        dlg = HistoryDialog(
+            session_history=history,
+            on_changed=lambda: (self._refresh_today_summary(), self._refresh_goal_suggestions()),
+            parent=self,
+        )
+        dlg.exec()
+        self._refresh_today_summary()
+
+    def _on_tts_error(self, message: str) -> None:
+        self._on_log_entry("error", message)
+
+    def _on_session_completed(self, summary: dict) -> None:
+        goal = str(summary.get("goal", "")).strip()
+        mins = int(summary.get("target_minutes", 0) or 0)
+        if goal and mins > 0:
+            self._on_log_entry("ok", f"Fokus-Block abgeschlossen: „{goal}“ ({mins} Min erreicht).")
+        self._refresh_today_summary()
+        self._refresh_goal_suggestions()
 
     def _on_clear_all_memory(self) -> None:
         removed = self.monitor.clear_all_goal_memory()
@@ -868,9 +1033,16 @@ class MainWindow(QMainWindow):
         self.monitor.update_config(self.config)
         self.eye_overlay.set_eye_size(self.config.eye_size)
         self.eye_overlay.set_show_checking_yellow(self.config.show_checking_yellow)
+        self._refresh_header_subtitle()
         self._refresh_api_banner()
         self._on_log_entry("ok", "Einstellungen gespeichert.")
-        QMessageBox.information(self, APP_NAME, "Einstellungen wurden gespeichert.")
+        self._save_feedback_seq += 1
+        seq = self._save_feedback_seq
+        self._save_feedback_lbl.setText("✓ Einstellungen gespeichert")
+        QTimer.singleShot(
+            3500,
+            lambda: self._save_feedback_lbl.setText("") if self._save_feedback_seq == seq else None,
+        )
 
     def _on_test_ai(self) -> None:
         candidate = self._collect_config_from_form()
@@ -949,6 +1121,11 @@ class MainWindow(QMainWindow):
         webbrowser.open(url)
 
     def _on_install_update(self) -> None:
+        if self._pending_update_payload is not None:
+            payload = self._pending_update_payload
+            self._pending_update_payload = None
+            self._apply_downloaded_update(payload)
+            return
         release = self._available_release
         if release is None:
             return
@@ -1002,6 +1179,30 @@ class MainWindow(QMainWindow):
             self._on_open_release_page()
             return
 
+        if self.monitor.is_running:
+            self._pending_update_payload = payload_dir_str
+            msg = "Update bereit – wird nach Ende der Fokus-Session installiert."
+            self._update_banner_lbl.setText(msg)
+            self._update_banner_install_btn.setEnabled(True)
+            self._update_banner.show()
+            self._settings_install_btn.setEnabled(True)
+            self._settings_install_btn.show()
+            self._update_status_lbl.setStyleSheet(f"color: {ACCENT_EMERALD}; font-size: 12.5px;")
+            self._update_status_lbl.setText(msg)
+            self._on_log_entry("info", msg)
+            return
+
+        self._apply_downloaded_update(payload_dir_str)
+
+    def _apply_downloaded_update(self, payload_dir_str: str) -> None:
+        install_dir = Path(sys.executable).resolve().parent
+        if not can_write_install_dir(install_dir):
+            self._on_update_download_failed(
+                f"Keine Schreibrechte in {install_dir}. Bitte ZIP manuell von GitHub laden."
+            )
+            self._on_open_release_page()
+            return
+
         self._on_update_status_message("Installiere Update & starte neu...")
         QApplication.processEvents()
         try:
@@ -1031,8 +1232,17 @@ class MainWindow(QMainWindow):
             voice=voice,
             volume_percent=volume,
             rate=self.config.voice_rate,
-            on_error=lambda err: self._on_log_entry("error", err),
+            on_error=lambda err: self._test_voice_error.emit(err),
         )
+
+    def _start_monitor_session(self, goal: str, target_minutes: int) -> bool:
+        try:
+            sig = inspect.signature(self.monitor.start_session)
+            if "target_minutes" in sig.parameters:
+                return bool(self.monitor.start_session(goal, target_minutes=target_minutes))
+        except (TypeError, ValueError):
+            pass
+        return bool(self.monitor.start_session(goal))
 
     def _on_start_or_stop(self) -> None:
         if self.monitor.is_running:
@@ -1044,13 +1254,17 @@ class MainWindow(QMainWindow):
             self.monitor.update_config(self.config)
             self._refresh_api_banner()
 
-        if self.monitor.start_session(self._goal_input.text()):
+        target_minutes = int(self._duration_combo.currentData() or 0)
+        if self._start_monitor_session(self._goal_input.text(), target_minutes):
+            self._active_target_minutes = target_minutes
             self._start_btn.setText("Beenden")
             self._start_btn.setObjectName("DangerBtn")
             self._start_btn.style().unpolish(self._start_btn)
             self._start_btn.style().polish(self._start_btn)
             self._pause_btn.setEnabled(True)
             self._goal_input.setEnabled(False)
+            self._duration_combo.setEnabled(False)
+            self._refresh_goal_suggestions()
 
     def _on_state_changed(self, state: str, detail: str) -> None:
         label, bg, border, fg = _STATE_BADGES.get(
@@ -1068,6 +1282,7 @@ class MainWindow(QMainWindow):
             self._tray.setIcon(self._tray_icons[tray_state])
 
         if state == "IDLE":
+            self._active_target_minutes = 0
             self._start_btn.setText("Fokus starten")
             self._start_btn.setObjectName("PrimaryBtn")
             self._start_btn.style().unpolish(self._start_btn)
@@ -1076,6 +1291,12 @@ class MainWindow(QMainWindow):
             self._pause_btn.setText("Pausieren")
             self._tray_pause_act.setText("Pausieren")
             self._goal_input.setEnabled(True)
+            self._duration_combo.setEnabled(True)
+            self._refresh_today_summary()
+            if self._pending_update_payload is not None and not self._quitting:
+                payload = self._pending_update_payload
+                self._pending_update_payload = None
+                QTimer.singleShot(250, lambda p=payload: self._apply_downloaded_update(p))
         elif state == "PAUSED":
             self._pause_btn.setText("Fortsetzen")
             self._tray_pause_act.setText("Fortsetzen")
@@ -1094,12 +1315,23 @@ class MainWindow(QMainWindow):
     ) -> None:
         target_text = f"{snapshot.process_name}  ·  {snapshot.window_title or snapshot.url}"
         top_offset = self.eye_overlay.y() + self.eye_overlay.height() + 14
+        proc_lower = (snapshot.process_name or "").strip().lower()
+        protected_lower = {p.strip().lower() for p in self.config.protected_editors if p.strip()}
+        if snapshot.is_browser:
+            close_label = "Tab schließen"
+        elif proc_lower in protected_lower:
+            close_label = "Fenster minimieren"
+        else:
+            close_label = "Fenster schließen"
+
         self.countdown_overlay.show_warning(
             target_text,
             result.voice_message,
             total_seconds,
             top_offset=top_offset,
             proof_allowed=proof_allowed,
+            anchor_rect=self.eye_overlay.frameGeometry(),
+            close_action_label=close_label,
         )
 
     def _on_proof_checking_started(self) -> None:
@@ -1138,7 +1370,12 @@ class MainWindow(QMainWindow):
         secs = int(stats.get("focus_seconds", 0))
         mins, rem = divmod(secs, 60)
         hours, mins = divmod(mins, 60)
-        self._stat_focus_val.setText(f"{hours:02d}:{mins:02d}:{rem:02d}" if hours else f"{mins:02d}:{rem:02d}")
+        time_str = f"{hours:02d}:{mins:02d}:{rem:02d}" if hours else f"{mins:02d}:{rem:02d}"
+        target_mins = int(stats.get("target_minutes", self._active_target_minutes) or 0)
+        if target_mins > 0:
+            self._stat_focus_val.setText(f"{time_str} / {target_mins:02d}:00")
+        else:
+            self._stat_focus_val.setText(time_str)
         self._stat_dist_val.setText(str(stats.get("distractions", 0)))
         self._stat_self_val.setText(str(stats.get("self_corrected", 0)))
         self._stat_close_val.setText(str(stats.get("auto_closed", 0)))

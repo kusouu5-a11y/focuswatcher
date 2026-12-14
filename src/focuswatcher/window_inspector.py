@@ -6,7 +6,7 @@ import ctypes
 import re
 from dataclasses import dataclass
 from typing import Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import psutil
 import uiautomation as auto
@@ -36,6 +36,52 @@ _ADDRESS_BAR_NAMES: tuple[str, ...] = (
 _LEADING_COUNT_RE = re.compile(r"^\s*(?:\(\d+\)|\[\d+\])\s*")
 _URL_LIKE_RE = re.compile(r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/.*)?$", re.IGNORECASE)
 
+_SAFE_QUERY_PARAMS: tuple[str, ...] = ("v", "list", "q", "search_query", "id", "p", "article")
+_MIXED_OR_SPA_DOMAINS: frozenset[str] = frozenset({
+    "youtube.com",
+    "youtu.be",
+    "google.com",
+    "google.de",
+    "bing.com",
+    "duckduckgo.com",
+    "wikipedia.org",
+    "reddit.com",
+    "github.com",
+    "gitlab.com",
+    "stackoverflow.com",
+    "chatgpt.com",
+    "openai.com",
+    "claude.ai",
+    "gemini.google.com",
+    "notion.so",
+    "docs.google.com",
+    "drive.google.com",
+    "onedrive.live.com",
+    "office.com",
+    "microsoftonline.com",
+    "canva.com",
+    "discord.com",
+    "perplexity.ai",
+    "poe.com",
+    "figma.com",
+    "miro.com",
+    "teams.microsoft.com",
+    "slack.com",
+    "web.whatsapp.com",
+    "mail.google.com",
+    "outlook.live.com",
+    "outlook.office.com",
+    "linear.app",
+    "trello.com",
+    "asana.com",
+})
+_BARE_SPA_PATHS: frozenset[str] = frozenset({
+    "gemini.google.com/app",
+    "claude.ai/new",
+    "discord.com/app",
+    "discord.com/channels/@me",
+})
+
 
 @dataclass(frozen=True)
 class WindowSnapshot:
@@ -58,7 +104,7 @@ def normalize_title(title: str) -> str:
 
 
 def normalize_url(url: str) -> str:
-    """Normalize a browser URL while keeping meaningful paths and YouTube video IDs."""
+    """Normalize a browser URL while preserving safe content query params and stripping tokens."""
     raw = (url or "").strip()
     if not raw:
         return ""
@@ -68,15 +114,41 @@ def normalize_url(url: str) -> str:
     except ValueError:
         return raw.lower()
 
-    host = (parsed.netloc or "").lower().removeprefix("www.")
+    netloc = (parsed.netloc or "").lower()
+    if "@" in netloc:
+        netloc = netloc.rsplit("@", 1)[-1]
+    host = netloc.removeprefix("www.")
     path = (parsed.path or "").rstrip("/")
+
     query_part = ""
-    if "youtube.com" in host or "youtu.be" in host:
-        params = parse_qs(parsed.query)
-        video_id = params.get("v", [""])[0]
-        if video_id:
-            query_part = f"?v={video_id}"
+    if parsed.query:
+        params = parse_qs(parsed.query, keep_blank_values=False)
+        lower_params = {k.lower(): v for k, v in params.items()}
+        kept_pairs: list[tuple[str, str]] = []
+        for key in _SAFE_QUERY_PARAMS:
+            vals = lower_params.get(key)
+            if not vals:
+                continue
+            val = " ".join(vals[0].split()) if key in ("q", "search_query") else vals[0].strip()
+            if val:
+                kept_pairs.append((key, val))
+        if kept_pairs:
+            query_part = f"?{urlencode(kept_pairs)}"
+
     return f"{host}{path}{query_part}".strip("/")
+
+
+def _is_bare_mixed_or_spa_url(norm_url: str) -> bool:
+    if not norm_url or "?" in norm_url:
+        return False
+    lowered = norm_url.lower()
+    if lowered in _BARE_SPA_PATHS:
+        return True
+    if "/" in lowered:
+        return False
+    return lowered in _MIXED_OR_SPA_DOMAINS or any(
+        lowered.endswith("." + dom) for dom in _MIXED_OR_SPA_DOMAINS
+    )
 
 
 def build_fingerprint(process_name: str, title: str, url: str, is_browser: bool) -> str:
@@ -86,6 +158,8 @@ def build_fingerprint(process_name: str, title: str, url: str, is_browser: bool)
     if is_browser:
         norm_url = normalize_url(url)
         if norm_url:
+            if _is_bare_mixed_or_spa_url(norm_url) and norm_title:
+                return f"{proc}|url:{norm_url}|title:{norm_title}"
             return f"{proc}|url:{norm_url}"
     return f"{proc}|title:{norm_title}"
 

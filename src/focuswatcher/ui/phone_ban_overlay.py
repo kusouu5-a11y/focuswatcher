@@ -6,8 +6,9 @@ import math
 import time
 from typing import Optional
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QCloseEvent,
     QColor,
     QCursor,
     QGuiApplication,
@@ -292,9 +293,41 @@ def paint_phone_ban_frame(
     painter.restore()
 
 
+class _SecondaryVeilWidget(QWidget):
+    """Translucent click-through dark veil covering secondary monitors in sync with PhoneBanOverlay."""
+
+    def __init__(self, controller: "PhoneBanOverlay") -> None:
+        super().__init__(None)
+        self._controller = controller
+        self.setWindowFlags(
+            Qt.FramelessWindowHint
+            | Qt.WindowStaysOnTopHint
+            | Qt.Tool
+            | Qt.WindowDoesNotAcceptFocus
+            | Qt.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        del event
+        t, overlay_alpha = self._controller._current_veil_params()
+        if overlay_alpha <= 0.005:
+            return
+        veil_alpha = _ease_out_cubic(_seg(t, 0.0, 0.35)) * 0.86 * _clamp01(overlay_alpha)
+        if veil_alpha <= 0.002:
+            return
+        painter = QPainter(self)
+        try:
+            painter.fillRect(self.rect(), QColor(13, 17, 15, int(round(veil_alpha * 255))))
+        finally:
+            painter.end()
+
+
 class PhoneBanOverlay(QWidget):
     """Click-through fullscreen animated overlay dismissing on mouse/key activity."""
 
+    dismissed = Signal()
     DISMISS_DURATION = 0.28
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
@@ -315,16 +348,42 @@ class PhoneBanOverlay(QWidget):
         self._frozen_t = 0.0
         self._grace_until = 0.0
         self._start_cursor = QPoint()
+        self._veils: list[_SecondaryVeilWidget] = []
 
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._on_anim_tick)
 
+    def _current_veil_params(self) -> tuple[float, float]:
+        now = time.monotonic()
+        if self._mode == "playing":
+            return max(0.0, now - self._start_ts), 1.0
+        if self._mode == "dismissing":
+            d = _clamp01((now - self._dismiss_ts) / self.DISMISS_DURATION)
+            return self._frozen_t, 1.0 - _ease_out_cubic(d)
+        return 0.0, 0.0
+
+    def _clear_veils(self) -> None:
+        for veil in self._veils:
+            veil.hide()
+            veil.close()
+        self._veils.clear()
+
     def show_animation(self, preview_grace_s: float = 0.0) -> None:
-        """Show the fullscreen phone-ban animation on the primary screen."""
-        screen = QGuiApplication.primaryScreen()
-        if screen is not None:
-            self.setGeometry(screen.geometry())
+        """Show the fullscreen phone-ban animation on primary screen plus dark veils on secondary screens."""
+        self._clear_veils()
+        primary = QGuiApplication.primaryScreen()
+        if primary is not None:
+            self.setGeometry(primary.geometry())
+        for screen in QGuiApplication.screens():
+            if primary is not None and screen == primary:
+                continue
+            veil = _SecondaryVeilWidget(self)
+            veil.setGeometry(screen.geometry())
+            veil.show()
+            veil.raise_()
+            self._veils.append(veil)
+
         now = time.monotonic()
         self._mode = "playing"
         self._start_ts = now
@@ -346,12 +405,18 @@ class PhoneBanOverlay(QWidget):
         self._mode = "dismissing"
         if not self._anim_timer.isActive():
             self._anim_timer.start()
+        self.dismissed.emit()
 
     def force_hide(self) -> None:
         """Immediately hide without fade-out (used on shutdown)."""
         self._anim_timer.stop()
         self._mode = "hidden"
+        self._clear_veils()
         self.hide()
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        self._clear_veils()
+        super().closeEvent(event)
 
     def _on_anim_tick(self) -> None:
         now = time.monotonic()
@@ -362,13 +427,18 @@ class PhoneBanOverlay(QWidget):
                     self.dismiss()
                     return
             self.update()
+            for veil in self._veils:
+                veil.update()
         elif self._mode == "dismissing":
             if (now - self._dismiss_ts) >= self.DISMISS_DURATION:
                 self._anim_timer.stop()
                 self._mode = "hidden"
+                self._clear_veils()
                 self.hide()
             else:
                 self.update()
+                for veil in self._veils:
+                    veil.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         del event

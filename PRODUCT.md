@@ -1,7 +1,7 @@
 # FocusWatcher — Product Context
 
 ## Purpose
-Desktop focus companion for Windows that monitors active applications and browser tabs against a user-defined focus goal, delivers personalized German Edge-TTS voice nudges via Gemini 4 Hydrogen, and safely closes distracting tabs or minimizes work apps after a 30-second grace countdown.
+Desktop focus companion for Windows that monitors active applications and browser tabs against a user-defined focus goal, delivers personalized German Edge-TTS voice nudges via Gemini 4 Hydrogen, and safely closes distracting tabs or minimizes work apps after a 10-second grace countdown.
 
 ## Target Audience
 Students, developers, and knowledge workers sharing a zero-install portable `.exe` bundle with colleagues.

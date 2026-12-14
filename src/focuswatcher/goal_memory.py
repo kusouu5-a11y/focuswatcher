@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from focuswatcher.ai_judge import JudgeResult
+from focuswatcher.config import atomic_write_json
 from focuswatcher.window_inspector import WindowSnapshot, normalize_url
 
 MAX_ENTRIES_PER_GOAL = 500
@@ -140,6 +141,19 @@ class MemoryMatch:
     key: str
 
 
+@dataclass(frozen=True)
+class MemoryEntryInfo:
+    """Public metadata view of one learned GoalMemory entry for UI inspection and CRUD."""
+
+    goal: str
+    key: str
+    scope: str
+    on_task: bool
+    short_label: str
+    reason: str
+    updated_at: float
+
+
 class GoalMemory:
     """Persistent store mapping normalized focus goals to learned AI relevance verdicts."""
 
@@ -151,11 +165,13 @@ class GoalMemory:
             if isinstance(raw_goals, dict):
                 for goal_key, entries in raw_goals.items():
                     if isinstance(goal_key, str) and isinstance(entries, dict):
-                        self._goals[goal_key] = {
+                        cleaned = {
                             str(k): dict(v)
                             for k, v in entries.items()
                             if isinstance(v, dict)
                         }
+                        if cleaned:
+                            self._goals[goal_key] = cleaned
 
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "GoalMemory":
@@ -172,12 +188,11 @@ class GoalMemory:
         return cls(path=target, data=raw)
 
     def save(self) -> None:
-        """Persist current memory to disk if a file path is configured."""
+        """Persist current memory atomically to disk if a file path is configured."""
         if self._path is None:
             return
-        self._path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"version": 1, "goals": self._goals}
-        self._path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_json(self._path, payload)
 
     def total_entries(self) -> int:
         """Return total number of cached judgments across all goals."""
@@ -187,6 +202,77 @@ class GoalMemory:
         """Return number of cached judgments for one focus goal."""
         norm = normalize_goal(goal)
         return len(self._goals.get(norm, {}))
+
+    def list_goals(self) -> list[str]:
+        """Return normalized goal names ordered by most recently updated."""
+        ranked: list[tuple[float, str]] = []
+        for goal_name, entries in self._goals.items():
+            if not entries:
+                continue
+            latest = max((float(v.get("updated_at", 0.0)) for v in entries.values()), default=0.0)
+            ranked.append((latest, goal_name))
+        ranked.sort(key=lambda item: (-item[0], item[1]))
+        return [goal_name for _, goal_name in ranked]
+
+    def list_entries(self, goal: Optional[str] = None) -> list[MemoryEntryInfo]:
+        """List stored memory entries across all goals or for one goal, newest first."""
+        items: list[MemoryEntryInfo] = []
+        if goal is not None:
+            norm = normalize_goal(goal)
+            goal_map = {norm: self._goals[norm]} if norm in self._goals else {}
+        else:
+            goal_map = self._goals
+
+        for goal_name, entries in goal_map.items():
+            for key, entry in entries.items():
+                items.append(self._to_entry_info(goal_name, key, entry))
+
+        items.sort(key=lambda item: (-item.updated_at, item.goal, item.short_label.lower()))
+        return items
+
+    def delete_entry(self, goal: str, key: str) -> bool:
+        """Remove a single learned entry by goal and key; return True if removed."""
+        norm = normalize_goal(goal)
+        entries = self._goals.get(norm)
+        if not entries or key not in entries:
+            return False
+        entries.pop(key, None)
+        if not entries:
+            self._goals.pop(norm, None)
+        self.save()
+        return True
+
+    def toggle_entry(self, goal: str, key: str) -> Optional[MemoryEntryInfo]:
+        """Flip an entry between on_task and distraction and persist immediately."""
+        norm = normalize_goal(goal)
+        entries = self._goals.get(norm)
+        if not entries or key not in entries:
+            return None
+        entry = entries[key]
+        new_on_task = not bool(entry.get("on_task", False))
+        entry["on_task"] = new_on_task
+        entry["updated_at"] = time.time()
+        if new_on_task:
+            entry["voice_message"] = ""
+        elif not str(entry.get("voice_message", "")).strip():
+            label = str(entry.get("short_label") or "dieses Fenster").strip()
+            entry["voice_message"] = (
+                f"Bitte schließ {label} und fokussier dich wieder auf {norm}."
+            )
+        self.save()
+        return self._to_entry_info(norm, key, entry)
+
+    @staticmethod
+    def _to_entry_info(goal_name: str, key: str, entry: dict[str, object]) -> MemoryEntryInfo:
+        return MemoryEntryInfo(
+            goal=goal_name,
+            key=key,
+            scope=str(entry.get("scope", "exact")),
+            on_task=bool(entry.get("on_task", False)),
+            short_label=str(entry.get("short_label") or key),
+            reason=str(entry.get("reason") or ""),
+            updated_at=float(entry.get("updated_at", 0.0)),
+        )
 
     def lookup(
         self,

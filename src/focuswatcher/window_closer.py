@@ -15,8 +15,27 @@ SW_MINIMIZE = 6
 WM_CLOSE = 0x0010
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
+VK_SHIFT = 0x10
 VK_CONTROL = 0x11
+VK_MENU = 0x12
+VK_LWIN = 0x5B
+VK_RWIN = 0x5C
+VK_LSHIFT = 0xA0
+VK_RSHIFT = 0xA1
+VK_LMENU = 0xA4
+VK_RMENU = 0xA5
 VK_W = 0x57
+
+_GUARDED_MODIFIERS: tuple[int, ...] = (
+    VK_SHIFT,
+    VK_LSHIFT,
+    VK_RSHIFT,
+    VK_MENU,
+    VK_LMENU,
+    VK_RMENU,
+    VK_LWIN,
+    VK_RWIN,
+)
 
 
 class _MOUSEINPUT(ctypes.Structure):
@@ -71,9 +90,31 @@ class CloseResult:
     detail: str
 
 
+def _ensure_safe_modifier_state(user32) -> bool:
+    """Release held Shift/Alt/Win modifiers and abort if any remain physically pressed."""
+    held = [vk for vk in _GUARDED_MODIFIERS if int(user32.GetAsyncKeyState(vk)) & 0x8000]
+    if not held:
+        return True
+
+    rel_inputs = (_INPUT * len(held))()
+    for idx, vk in enumerate(held):
+        rel_inputs[idx].type = INPUT_KEYBOARD
+        rel_inputs[idx].union.ki = _KEYBDINPUT(
+            wVk=vk, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0
+        )
+    user32.SendInput(len(held), ctypes.byref(rel_inputs), ctypes.sizeof(_INPUT))
+    time.sleep(0.01)
+
+    still_held = any(int(user32.GetAsyncKeyState(vk)) & 0x8000 for vk in _GUARDED_MODIFIERS)
+    return not still_held
+
+
 def send_ctrl_w() -> bool:
     """Send Ctrl+W via Win32 SendInput to close only the active browser tab."""
     user32 = ctypes.windll.user32
+    if not _ensure_safe_modifier_state(user32):
+        return False
+
     down_inputs = (_INPUT * 2)()
     for idx, vk in enumerate((VK_CONTROL, VK_W)):
         down_inputs[idx].type = INPUT_KEYBOARD
@@ -120,10 +161,23 @@ def close_target(
                 "minimized_last_tab",
                 f"Letzter Tab in {target.process_name} erkannt – Browser minimiert statt geschlossen.",
             )
-        if ctrl_w_sender is send_ctrl_w and int(user32.GetForegroundWindow()) != target.hwnd:
-            user32.SetForegroundWindow(target.hwnd)
-            time.sleep(0.05)
+        if ctrl_w_sender is send_ctrl_w:
+            if int(user32.GetForegroundWindow()) != target.hwnd:
+                user32.SetForegroundWindow(target.hwnd)
+                time.sleep(0.05)
+            if int(user32.GetForegroundWindow()) != target.hwnd:
+                minimize_fn(target.hwnd)
+                return CloseResult(
+                    "minimized_window",
+                    f"{target.process_name} minimiert (Vordergrundfokus konnte nicht aktiviert werden).",
+                )
         if not ctrl_w_sender():
+            if ctrl_w_sender is send_ctrl_w:
+                minimize_fn(target.hwnd)
+                return CloseResult(
+                    "minimized_window",
+                    f"{target.process_name} minimiert (Ctrl+W nicht sicher ausführbar).",
+                )
             return CloseResult("failed", f"Tab in {target.process_name} konnte nicht per Ctrl+W geschlossen werden.")
         return CloseResult("closed_tab", f"Aktiver Tab in {target.process_name} geschlossen.")
 
