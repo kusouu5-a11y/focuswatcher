@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable, Optional
@@ -34,6 +35,17 @@ _SCOPE_LABELS: dict[str, str] = {
 
 _AI_BACKOFF_BASE_SECONDS = 5.0
 _AI_BACKOFF_MAX_SECONDS = 60.0
+_SECRET_GOAL_RE = re.compile(
+    r"\b(?:nichts|nix|schlafen|pennen|prokrastinieren|gammeln|chillen|focuswatcher|zocken)\b"
+)
+
+
+def is_secret_goal(goal: str) -> bool:
+    """Return True if the goal contains a playful meta/slacking Easter-egg keyword."""
+    norm = " ".join((goal or "").lower().split())
+    if not norm:
+        return False
+    return bool(_SECRET_GOAL_RE.search(norm)) or ("gar nichts" in norm) or ("pause machen" in norm)
 
 
 class FocusMonitor(QObject):
@@ -55,6 +67,8 @@ class FocusMonitor(QObject):
     phone_reminder_show = Signal()
     phone_reminder_hide = Signal()
     memory_updated = Signal(int)
+    secret_goal_triggered = Signal(str)
+    streak_milestone = Signal(int)
     _close_ready = Signal()
 
     def __init__(
@@ -140,6 +154,8 @@ class FocusMonitor(QObject):
         self._last_warning_clock: float = 0.0
 
         self._focus_seconds: int = 0
+        self._streak_seconds: int = 0
+        self._streak_milestones: int = 0
         self._distractions_count: int = 0
         self._self_corrected_count: int = 0
         self._auto_closed_count: int = 0
@@ -213,6 +229,8 @@ class FocusMonitor(QObject):
         self._ai_error_streak = 0
         self._ai_backoff_until = 0.0
         self._focus_seconds = 0
+        self._streak_seconds = 0
+        self._streak_milestones = 0
         self._distractions_count = 0
         self._self_corrected_count = 0
         self._auto_closed_count = 0
@@ -228,6 +246,8 @@ class FocusMonitor(QObject):
         self._emit_stats()
         block_suffix = f" ({self._target_minutes} Min-Block)" if self._target_minutes > 0 else ""
         self.log_entry.emit("info", f"Fokus-Session gestartet{block_suffix}: „{self._goal}“")
+        if is_secret_goal(self._goal):
+            self.secret_goal_triggered.emit(self._goal)
         self._timer.start(self.config.poll_interval_ms)
         return True
 
@@ -404,8 +424,14 @@ class FocusMonitor(QObject):
             elapsed = max(0, int(now - self._last_second_tick))
             if elapsed >= 1:
                 self._focus_seconds += elapsed
+                self._streak_seconds += elapsed
                 self._last_second_tick = now
                 self._emit_stats()
+                if self._streak_seconds // 3600 > self._streak_milestones:
+                    self._streak_milestones = self._streak_seconds // 3600
+                    mins = self._streak_milestones * 60
+                    self.streak_milestone.emit(mins)
+                    self.log_entry.emit("ok", f"{mins} Minuten Fokus-Streak ohne Ablenkung! ★")
                 if self._target_seconds > 0 and self._focus_seconds >= self._target_seconds:
                     self._complete_session()
                     return True
@@ -686,6 +712,8 @@ class FocusMonitor(QObject):
 
     def _start_warning(self, snapshot: WindowSnapshot, result: JudgeResult) -> None:
         self._reset_phone_watcher()
+        self._streak_seconds = 0
+        self._streak_milestones = 0
         self._distractions_count += 1
         self._warning_target = snapshot
         self._warning_result = result

@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx
-from PySide6.QtCore import QEvent, QPointF, QRect, Qt
-from PySide6.QtGui import QGuiApplication, QMouseEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,10 +35,16 @@ from focuswatcher.ai_judge import (  # noqa: E402
 )
 from focuswatcher.config import AppConfig, protect_api_key, unprotect_api_key  # noqa: E402
 from focuswatcher.goal_memory import GoalMemory  # noqa: E402
-from focuswatcher.monitor import FocusMonitor  # noqa: E402
+from focuswatcher.monitor import FocusMonitor, is_secret_goal  # noqa: E402
 from focuswatcher.session_history import SessionHistory  # noqa: E402
 from focuswatcher.ui.countdown_overlay import CountdownOverlay  # noqa: E402
 from focuswatcher.ui.eye_overlay import EyeOverlayWindow  # noqa: E402
+from focuswatcher.ui.resources import paint_eye_glitched  # noqa: E402
+from focuswatcher.ui.ricochet_overlay import (  # noqa: E402
+    RICOCHET_TOTAL_DURATION,
+    RicochetOverlay,
+    paint_ricochet_frame,
+)
 from focuswatcher.ui.history_dialog import HistoryDialog  # noqa: E402
 from focuswatcher.ui.main_window import _UpdateDownloadThread  # noqa: E402
 from focuswatcher.ui.memory_dialog import GoalMemoryDialog  # noqa: E402
@@ -1069,6 +1075,217 @@ class AuditFixesTests(unittest.TestCase):
         self.assertIsNone(eye._angry_peek_elapsed)
         self.assertEqual(eye._angry_amount, 0.0)
         eye.close()
+
+    def test_eye_easter_eggs_ricochet_tracking_dizzy_night_and_renders(self) -> None:
+        _app = QApplication.instance() or QApplication([])
+        cursor_pt = QPoint(400, 120)
+        hour_box = {"hour": 14}
+        eye = EyeOverlayWindow(
+            size=72,
+            x=100,
+            y=40,
+            hour_provider=lambda: hour_box["hour"],
+            cursor_provider=lambda: cursor_pt,
+        )
+        eye._anim_timer.stop()
+
+        def _click(widget: EyeOverlayWindow) -> None:
+            local_pt = QPointF(widget.width() / 2.0, widget.height() / 2.0)
+            global_pt = widget.mapToGlobal(local_pt.toPoint())
+            press = QMouseEvent(
+                QEvent.Type.MouseButtonPress,
+                local_pt,
+                local_pt,
+                global_pt,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            release = QMouseEvent(
+                QEvent.Type.MouseButtonRelease,
+                local_pt,
+                local_pt,
+                global_pt,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            widget.mousePressEvent(press)
+            widget.mouseReleaseEvent(release)
+
+        # 1) 10x click in IDLE emits ricochet_triggered -> scared -> KO -> closed (4.15s)
+        ricochet_events: list[bool] = []
+        eye.ricochet_triggered.connect(lambda: ricochet_events.append(True))
+        for _ in range(9):
+            _click(eye)
+        self.assertIsNone(eye._ricochet_elapsed)
+        self.assertEqual(ricochet_events, [])
+        _click(eye)
+        self.assertIsNotNone(eye._ricochet_elapsed)
+        self.assertEqual(ricochet_events, [True])
+
+        # Scared/confused expression around ~2.05s
+        for _ in range(41):
+            eye.step_animation(0.05)  # 2.05s
+        self.assertGreater(eye._scared_amount, 0.8)
+        self.assertGreater(eye._lid_open, 0.85)
+
+        # Hit KO 'x' eye around ~3.00s
+        for _ in range(19):
+            eye.step_animation(0.05)  # 3.00s
+        self.assertGreater(eye._ko_amount, 0.9)
+
+        # Settles closed after 4.15s
+        for _ in range(28):
+            eye.step_animation(0.05)  # 4.40s total
+        self.assertIsNone(eye._ricochet_elapsed)
+        self.assertEqual(eye._lid_open, 0.0)
+        self.assertEqual(eye._ko_amount, 0.0)
+
+        # 2) Eye tracking follows nearby cursor when FOCUSED, ignores outside radius
+        eye.set_status("FOCUSED", "Mathe")
+        for _ in range(30):
+            eye.step_animation(0.05)
+        cx = eye.x() + eye.width() // 2
+        cy = eye.y() + eye.height() // 2
+        cursor_pt = QPoint(cx + 90, cy + 40)
+        for _ in range(15):
+            eye.step_animation(0.05)
+        self.assertGreater(eye._look_x, 0.5)
+        self.assertGreater(eye._look_y, 0.2)
+
+        cursor_pt = QPoint(cx + 900, cy + 900)
+        for _ in range(20):
+            eye.step_animation(0.05)
+        self.assertLess(abs(eye._look_x), 0.1)
+
+        # 3) Drag-shake flips trigger 1.5s dizzy spiral
+        t_shake = 100.0
+        for x in (100, 140, 95, 145, 90, 150):
+            t_shake += 0.05
+            eye._track_drag_shake(x, t_shake)
+        self.assertIsNotNone(eye._dizzy_elapsed)
+        eye.step_animation(0.1)
+        self.assertGreater(eye._dizzy_amount, 0.5)
+        for _ in range(32):
+            eye.step_animation(0.05)
+        self.assertIsNone(eye._dizzy_elapsed)
+        self.assertEqual(eye._dizzy_amount, 0.0)
+
+        # 4) Secret-goal eye roll & golden streak milestone
+        eye.trigger_eye_roll()
+        for _ in range(10):
+            eye.step_animation(0.04)  # ~0.40s -> rolled upward
+        self.assertLess(eye._look_y, -0.8)
+        for _ in range(25):
+            eye.step_animation(0.05)
+        self.assertIsNone(eye._eye_roll_elapsed)
+
+        eye.trigger_golden_streak()
+        for _ in range(12):
+            eye.step_animation(0.05)
+        self.assertGreater(eye._star_alpha, 0.9)
+
+        # 5) Midnight night mode droops lid halfway while focused, snaps open on WARNING
+        hour_box["hour"] = 2
+        for _ in range(35):
+            eye.step_animation(0.05)
+        self.assertGreater(eye._sleepy_amount, 0.45)
+        self.assertLess(eye._lid_open, 0.78)
+        eye.set_status("WARNING", "Ablenkung")
+        for _ in range(20):
+            eye.step_animation(0.05)
+        self.assertLess(eye._sleepy_amount, 0.15)
+        self.assertGreater(eye._lid_open, 0.95)
+
+        # 6) Render sanity check for badge KO & fullscreen RicochetOverlay (play -> finished / abort)
+        pix = QPixmap(104, 104)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        try:
+            paint_eye_glitched(
+                p,
+                pix.rect().toRectF(),
+                pix.rect().adjusted(16, 16, -16, -16).toRectF(),
+                state="IDLE",
+                lid_open=0.92,
+                ko_amount=1.0,
+            )
+        finally:
+            p.end()
+        self.assertGreater(pix.toImage().pixelColor(52, 52).alpha(), 0)
+
+        fs_pix = QPixmap(960, 540)
+        fs_pix.fill(Qt.transparent)
+        fs_p = QPainter(fs_pix)
+        try:
+            paint_ricochet_frame(fs_p, fs_pix.rect().toRectF(), QPointF(480.0, 56.0), 1.22)
+        finally:
+            fs_p.end()
+        # Glass impact starburst near center & upper-right arm/gun pixels should be opaque
+        img = fs_pix.toImage()
+        self.assertGreater(img.pixelColor(480, 294).alpha(), 0)
+        self.assertTrue(
+            any(
+                img.pixelColor(px, py).alpha() > 0
+                for px in range(520, 720, 6)
+                for py in range(50, 220, 6)
+            )
+        )
+
+        overlay = RicochetOverlay()
+        done_calls: list[bool] = []
+        overlay.finished.connect(lambda: done_calls.append(True))
+        overlay.play(QPoint(480, 56))
+        self.assertTrue(overlay.is_playing)
+        overlay.abort()
+        self.assertFalse(overlay.is_playing)
+        self.assertEqual(done_calls, [])
+
+        overlay.play(QPoint(480, 56))
+        overlay._start_ts = time.monotonic() - (RICOCHET_TOTAL_DURATION + 0.1)
+        overlay._on_tick()
+        self.assertFalse(overlay.is_playing)
+        self.assertEqual(done_calls, [True])
+        overlay.close()
+        eye.close()
+
+    def test_monitor_secret_goals_and_60min_streak(self) -> None:
+        self.assertTrue(is_secret_goal("Nichts"))
+        self.assertTrue(is_secret_goal("bisschen prokrastinieren"))
+        self.assertTrue(is_secret_goal("FocusWatcher testen"))
+        self.assertFalse(is_secret_goal("Lineare Algebra lernen"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AppConfig(api_key="test-key", debounce_seconds=2)
+            cfg.save = lambda path=Path(tmp) / "cfg.json": None  # type: ignore[method-assign]
+            clock = _FakeClock()
+            mon = FocusMonitor(
+                cfg,
+                tts_engine=_DummyTTS(),  # type: ignore[arg-type]
+                evaluator=lambda _c, _g, _s: JudgeResult(False, "YouTube", "Ablenkung", "Schließen."),
+                closer=lambda _s, _p: CloseResult("closed_tab", "ok"),
+                goal_memory=GoalMemory(path=None),
+                clock=clock,
+            )
+            secrets: list[str] = []
+            streaks: list[int] = []
+            mon.secret_goal_triggered.connect(secrets.append)
+            mon.streak_milestone.connect(streaks.append)
+
+            self.assertTrue(mon.start_session("Prokrastinieren"))
+            mon._timer.stop()
+            self.assertEqual(secrets, ["Prokrastinieren"])
+
+            # 60 min uninterrupted triggers golden streak milestone
+            clock.advance(3600)
+            self.assertFalse(mon._advance_focus_clock())
+            self.assertEqual(streaks, [60])
+
+            # Distraction resets streak counter
+            mon._start_warning(_make_snap(), JudgeResult(False, "YouTube", "Ablenkung", "Weg."))
+            self.assertEqual(mon._streak_seconds, 0)
+            mon.shutdown()
 
 
 if __name__ == "__main__":

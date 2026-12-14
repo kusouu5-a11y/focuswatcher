@@ -62,6 +62,7 @@ from focuswatcher.ui.history_dialog import HistoryDialog
 from focuswatcher.ui.memory_dialog import GoalMemoryDialog
 from focuswatcher.ui.phone_ban_overlay import PhoneBanOverlay
 from focuswatcher.ui.resources import create_app_icon, render_eye_pixmap
+from focuswatcher.ui.ricochet_overlay import RicochetOverlay
 from focuswatcher.ui.theme import (
     ACCENT_AMBER,
     ACCENT_DANGER,
@@ -158,6 +159,7 @@ class MainWindow(QMainWindow):
         eye_overlay: EyeOverlayWindow,
         countdown_overlay: CountdownOverlay,
         phone_overlay: Optional[PhoneBanOverlay] = None,
+        ricochet_overlay: Optional[RicochetOverlay] = None,
         show_eye: bool = True,
         check_updates_on_start: bool = True,
     ) -> None:
@@ -167,6 +169,7 @@ class MainWindow(QMainWindow):
         self.eye_overlay = eye_overlay
         self.countdown_overlay = countdown_overlay
         self.phone_overlay = phone_overlay or PhoneBanOverlay()
+        self.ricochet_overlay = ricochet_overlay or RicochetOverlay()
         self._quitting = False
         self._test_thread: Optional[_ConnectionTestThread] = None
         self._update_check_thread: Optional[_UpdateCheckThread] = None
@@ -854,12 +857,19 @@ class MainWindow(QMainWindow):
             self.monitor.tts_error.connect(self._on_tts_error)
         if hasattr(self.monitor, "session_completed"):
             self.monitor.session_completed.connect(self._on_session_completed)
+        if hasattr(self.monitor, "secret_goal_triggered"):
+            self.monitor.secret_goal_triggered.connect(lambda _g: self.eye_overlay.trigger_eye_roll())
+        if hasattr(self.monitor, "streak_milestone"):
+            self.monitor.streak_milestone.connect(lambda _m: self.eye_overlay.trigger_golden_streak())
         self._test_voice_error.connect(self._on_tts_error)
 
         self.eye_overlay.open_requested.connect(self.bring_to_front)
         self.eye_overlay.pause_toggled.connect(self.monitor.toggle_pause)
         self.eye_overlay.position_changed.connect(self._on_eye_moved)
         self.eye_overlay.quit_requested.connect(self.quit_application)
+        if hasattr(self.eye_overlay, "ricochet_triggered"):
+            self.eye_overlay.ricochet_triggered.connect(self._on_ricochet_triggered)
+        self.ricochet_overlay.finished.connect(self.quit_application)
 
         if hasattr(self.phone_overlay, "dismissed") and hasattr(self.monitor, "on_phone_overlay_dismissed"):
             self.phone_overlay.dismissed.connect(self.monitor.on_phone_overlay_dismissed)
@@ -1277,6 +1287,8 @@ class MainWindow(QMainWindow):
         )
         self._state_detail_lbl.setText(detail)
         self.eye_overlay.set_status(state, detail)
+        if state not in ("IDLE", "PAUSED"):
+            self.ricochet_overlay.abort()
         tray_state = "FOCUSED" if (state in ("DEBOUNCING", "CHECKING") and not self.config.show_checking_yellow) else state
         if tray_state in self._tray_icons:
             self._tray.setIcon(self._tray_icons[tray_state])
@@ -1404,6 +1416,11 @@ class MainWindow(QMainWindow):
         self.config.eye_y = y
         self.config.save()
 
+    def _on_ricochet_triggered(self) -> None:
+        eye_center = self.eye_overlay.frameGeometry().center()
+        screen = self.eye_overlay.current_screen() if hasattr(self.eye_overlay, "current_screen") else None
+        self.ricochet_overlay.play(eye_center, screen=screen)
+
     def _refresh_api_banner(self) -> None:
         self._api_banner.setVisible(not bool(self.config.api_key.strip()))
 
@@ -1439,6 +1456,7 @@ class MainWindow(QMainWindow):
                 thread.wait(3000)
         self.countdown_overlay.hide()
         self.phone_overlay.force_hide()
+        self.ricochet_overlay.abort()
         self.eye_overlay.hide()
         self._tray.hide()
         QApplication.quit()

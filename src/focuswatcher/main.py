@@ -7,7 +7,7 @@ import ctypes
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -25,6 +25,7 @@ from focuswatcher.ui.main_window import MainWindow
 from focuswatcher.ui.memory_dialog import GoalMemoryDialog
 from focuswatcher.ui.phone_ban_overlay import PhoneBanOverlay, paint_phone_ban_frame
 from focuswatcher.ui.resources import create_app_icon, paint_eye_badge, paint_eye_glitched, render_eye_pixmap
+from focuswatcher.ui.ricochet_overlay import RicochetOverlay, paint_ricochet_frame
 from focuswatcher.ui.theme import BG_CANVAS
 from focuswatcher.window_inspector import WindowSnapshot
 
@@ -106,14 +107,23 @@ def _run_smoke_test() -> int:
     )
     countdown = CountdownOverlay()
     phone_overlay = PhoneBanOverlay()
+    ricochet_overlay = RicochetOverlay()
     window = MainWindow(
-        cfg, monitor, eye, countdown, phone_overlay=phone_overlay, show_eye=False, check_updates_on_start=False
+        cfg,
+        monitor,
+        eye,
+        countdown,
+        phone_overlay=phone_overlay,
+        ricochet_overlay=ricochet_overlay,
+        show_eye=False,
+        check_updates_on_start=False,
     )
     window.close()
     monitor.shutdown()
     eye.close()
     countdown.close()
     phone_overlay.close()
+    ricochet_overlay.close()
     app.quit()
     return 0
 
@@ -139,8 +149,16 @@ def _render_preview(out_dir: str) -> int:
     )
     countdown = CountdownOverlay()
     phone_overlay = PhoneBanOverlay()
+    ricochet_overlay = RicochetOverlay()
     window = MainWindow(
-        cfg, monitor, eye, countdown, phone_overlay=phone_overlay, show_eye=False, check_updates_on_start=False
+        cfg,
+        monitor,
+        eye,
+        countdown,
+        phone_overlay=phone_overlay,
+        ricochet_overlay=ricochet_overlay,
+        show_eye=False,
+        check_updates_on_start=False,
     )
 
     window._goal_input.setText("Mathe lernen")
@@ -295,6 +313,75 @@ def _render_preview(out_dir: str) -> int:
         anim_painter.end()
     anim_sheet.save(str(target_dir / "eye_animations.png"))
 
+    ee_frames = [
+        {"state": "IDLE", "lid": 0.85, "angry": 1.0},
+        {"state": "IDLE", "lid": 1.0, "scared": 1.0, "lx": -0.25, "ly": 0.45},
+        {"state": "IDLE", "lid": 0.92, "ko": 1.0, "sp": 0.6},
+        {"state": "FOCUSED", "lid": 1.0, "lx": 0.85, "ly": 0.35},
+        {"state": "FOCUSED", "lid": 1.0, "dizzy": 1.0, "da": 1.2},
+        {"state": "FOCUSED", "lid": 1.0, "lx": 0.10, "ly": -1.20},
+        {"state": "FOCUSED", "lid": 1.0, "star": 1.0, "sp": 0.4},
+        {"state": "FOCUSED", "lid": 0.68, "sleepy": 0.58},
+    ]
+    ee_sheet = QPixmap(len(ee_frames) * 106 + 16, 124)
+    ee_sheet.fill(QColor(BG_CANVAS))
+    ee_painter = QPainter(ee_sheet)
+    try:
+        for idx, spec in enumerate(ee_frames):
+            cell_rect = QRectF(8 + idx * 106, 10, 104, 104)
+            badge_rect = QRectF(24 + idx * 106, 26, 72, 72)
+            paint_eye_glitched(
+                ee_painter,
+                cell_rect,
+                badge_rect,
+                state=str(spec["state"]),
+                pulse=0.65,
+                lid_open=float(spec["lid"]),
+                angry_amount=float(spec.get("angry", 0.0)),
+                look_x=float(spec.get("lx", 0.0)),
+                look_y=float(spec.get("ly", 0.0)),
+                sleepy_amount=float(spec.get("sleepy", 0.0)),
+                dizzy_amount=float(spec.get("dizzy", 0.0)),
+                dizzy_angle=float(spec.get("da", 0.0)),
+                star_alpha=float(spec.get("star", 0.0)),
+                star_phase=float(spec.get("sp", 0.0)),
+                scared_amount=float(spec.get("scared", 0.0)),
+                ko_amount=float(spec.get("ko", 0.0)),
+            )
+    finally:
+        ee_painter.end()
+    ee_sheet.save(str(target_dir / "eye_easter_eggs.png"))
+
+    for fname, t_rico, eye_spec in (
+        ("ricochet_fire.png", 0.66, {"state": "IDLE", "lid": 0.85, "angry": 1.0}),
+        ("ricochet_fullscreen.png", 1.22, {"state": "IDLE", "lid": 0.85, "angry": 1.0}),
+        ("ricochet_rebound.png", 2.08, {"state": "IDLE", "lid": 1.0, "scared": 1.0, "ly": 0.45}),
+        ("ricochet_ko.png", 2.95, {"state": "IDLE", "lid": 0.92, "ko": 1.0, "sp": 0.6}),
+    ):
+        fs_pix = QPixmap(960, 540)
+        fs_pix.fill(QColor(BG_CANVAS))
+        fs_painter = QPainter(fs_pix)
+        try:
+            eye_cell = QRectF(428, 4, 104, 104)
+            eye_badge = QRectF(444, 20, 72, 72)
+            paint_eye_glitched(
+                fs_painter,
+                eye_cell,
+                eye_badge,
+                state=str(eye_spec["state"]),
+                pulse=0.65,
+                lid_open=float(eye_spec["lid"]),
+                angry_amount=float(eye_spec.get("angry", 0.0)),
+                look_y=float(eye_spec.get("ly", 0.0)),
+                scared_amount=float(eye_spec.get("scared", 0.0)),
+                ko_amount=float(eye_spec.get("ko", 0.0)),
+                star_phase=float(eye_spec.get("sp", 0.0)),
+            )
+            paint_ricochet_frame(fs_painter, QRectF(0, 0, 960, 540), QPointF(480.0, 56.0), t_rico)
+        finally:
+            fs_painter.end()
+        fs_pix.save(str(target_dir / fname))
+
     phone_pix = QPixmap(800, 450)
     phone_pix.fill(QColor(BG_CANVAS))
     phone_painter = QPainter(phone_pix)
@@ -308,6 +395,7 @@ def _render_preview(out_dir: str) -> int:
     eye.close()
     countdown.close()
     phone_overlay.close()
+    ricochet_overlay.close()
     window.close()
     app.quit()
     return 0
@@ -352,12 +440,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     countdown_overlay = CountdownOverlay()
     phone_overlay = PhoneBanOverlay()
+    ricochet_overlay = RicochetOverlay()
     window = MainWindow(
         config,
         monitor,
         eye_overlay,
         countdown_overlay,
         phone_overlay=phone_overlay,
+        ricochet_overlay=ricochet_overlay,
         show_eye=True,
         check_updates_on_start=True,
     )

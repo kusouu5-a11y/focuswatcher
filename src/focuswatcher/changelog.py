@@ -17,6 +17,19 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.6.0",
+        date="2026-12-14",
+        title="6 interaktive Augen-Easter-Eggs",
+        changes=(
+            "10× Klick-Abpraller (IDLE): Klickt man im Ruhezustand 10× auf das Auge, streckt es einen Cartoon-Arm samt riesiger Pistole (oben rechts) aus und feuert eine große Patrone – der Schuss prallt am Bildschirm-Glas ab, das Auge guckt kurz erschrocken/verwirrt, geht per Eigen-Treffer K.O. (×-Pupille + Sterne), schließt sich und beendet FocusWatcher.",
+            "Maus-Verfolgung (Eye Tracking): Im aktiven Fokus folgt die grüne Pupille neugierig dem Mauszeiger in Augennähe.",
+            "Schüttel-Schwindel: Schnelles Hin-und-Her-Ziehen des Auges verwandelt die Pupille für 1,5 Sekunden in eine drehende Schwindel-Spirale.",
+            "Geheime Fokus-Ziele: Bei Zielen wie „nichts“, „schlafen“, „prokrastinieren“ oder „FocusWatcher“ rollt das Auge genervt nach oben.",
+            "60-Minuten-Streak-Funkeln: Nach 60 Minuten Fokus ohne Ablenkung leuchtet das Auge golden mit rotierendem Stern als Pupille und Funken.",
+            "Mitternachts-Müdigkeit: Zwischen 00:00 und 05:00 Uhr öffnet sich das Auge verschlafener mit halbgesenktem Lid (bei Ablenkungen sofort hellwach).",
+        ),
+    ),
+    ChangelogEntry(
         version="1.5.0",
         date="2026-12-14",
         title="Stabilität, Multi-Monitor-UI, KI-Gedächtnis-Inspektor & Session-Verlauf",
