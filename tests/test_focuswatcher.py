@@ -29,6 +29,7 @@ from focuswatcher.ai_judge import (  # noqa: E402
 )
 from focuswatcher.changelog import CHANGELOG_ENTRIES, format_changelog_markdown  # noqa: E402
 from focuswatcher.config import AppConfig  # noqa: E402
+from focuswatcher.goal_memory import GoalMemory  # noqa: E402
 from focuswatcher.idle_detector import IdlePhoneWatcher  # noqa: E402
 from focuswatcher.monitor import FocusMonitor  # noqa: E402
 from focuswatcher.tts_engine import TTSEngine  # noqa: E402
@@ -390,6 +391,7 @@ class FocusWatcherTests(unittest.TestCase):
                 tts_engine=tts,  # type: ignore[arg-type]
                 evaluator=fake_eval,
                 closer=fake_close,
+                goal_memory=GoalMemory(path=None),
                 clock=clock,
             )
             monitor._timer.stop()
@@ -487,6 +489,7 @@ class FocusWatcherTests(unittest.TestCase):
                     reason="Ablenkung",
                     voice_message="Bitte schließen.",
                 ),
+                goal_memory=GoalMemory(path=None),
                 clock=clock,
             )
             self.assertTrue(monitor.start_session("Mathe lernen"))
@@ -567,11 +570,12 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.3.0")
+        self.assertEqual(APP_VERSION, "1.4.0")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.3.0")
+        self.assertEqual(versions[0], "1.4.0")
+        self.assertIn("1.3.0", versions)
         self.assertIn("1.2.5", versions)
         self.assertIn("1.2.4", versions)
         self.assertIn("1.2.3", versions)
@@ -829,6 +833,7 @@ class FocusWatcherTests(unittest.TestCase):
                 evaluator=fake_eval,
                 proof_evaluator=fake_proof,
                 closer=fake_close,
+                goal_memory=GoalMemory(path=None),
                 clock=clock,
             )
             self.assertTrue(monitor.start_session("Mathe lernen"))
@@ -947,6 +952,7 @@ class FocusWatcherTests(unittest.TestCase):
                 tts_engine=tts,  # type: ignore[arg-type]
                 evaluator=lambda _c, _g, _s: JudgeResult(False, "YouTube", "Ablenkung", "Schließ den Tab."),
                 closer=lambda _s, _p: CloseResult("closed_tab", "ok"),
+                goal_memory=GoalMemory(path=None),
                 clock=mon_clock,
             )
             monitor._timer.stop()
@@ -981,6 +987,237 @@ class FocusWatcherTests(unittest.TestCase):
             img = pix.toImage()
             self.assertEqual(img.width(), 640)
             self.assertGreater(img.pixelColor(320, 180).alpha(), 0)
+
+    def test_goal_memory_scopes_guardrails_and_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mem_path = Path(tmp) / "goal_memory.json"
+            mem = GoalMemory.load(mem_path)
+
+            # 1) Game stored with scope="app" applies across changing match window titles and restarts.
+            game_lobby = WindowSnapshot(
+                hwnd=1,
+                pid=10,
+                process_name="Valorant.exe",
+                window_title="VALORANT - Lobby",
+                url="",
+                is_browser=False,
+                tab_count=None,
+                fingerprint="valorant.exe|title:valorant - lobby",
+            )
+            game_match = WindowSnapshot(
+                hwnd=1,
+                pid=10,
+                process_name="Valorant.exe",
+                window_title="VALORANT - Ascent 5:3",
+                url="",
+                is_browser=False,
+                tab_count=None,
+                fingerprint="valorant.exe|title:valorant - ascent 5:3",
+            )
+            m_game = mem.remember(
+                "Mathe lernen",
+                game_lobby,
+                JudgeResult(False, "Valorant", "Spiel lenkt ab.", "Schließ Valorant.", cache_scope="app"),
+                ["Code.exe"],
+            )
+            self.assertEqual(m_game.scope, "app")
+
+            reloaded = GoalMemory.load(mem_path)
+            hit_game = reloaded.lookup("  mathe   lernen ", game_match, ["Code.exe"])
+            self.assertIsNotNone(hit_game)
+            assert hit_game is not None
+            self.assertEqual(hit_game.scope, "app")
+            self.assertFalse(hit_game.result.on_task)
+
+            # Different goal must NOT inherit the block.
+            self.assertIsNone(reloaded.lookup("Pause machen", game_match, ["Code.exe"]))
+
+            # 2) Guardrail: protected editors (VS Code) and mixed platforms (YouTube) must NEVER be blocked globally.
+            vscode = WindowSnapshot(
+                hwnd=2,
+                pid=20,
+                process_name="Code.exe",
+                window_title="random.py",
+                url="",
+                is_browser=False,
+                tab_count=None,
+                fingerprint="code.exe|title:random.py",
+            )
+            m_vs = mem.remember(
+                "Mathe lernen",
+                vscode,
+                JudgeResult(False, "VS Code", "Code", "Schließen.", cache_scope="app"),
+                ["Code.exe"],
+            )
+            self.assertEqual(m_vs.scope, "exact")
+
+            yt_gaming = WindowSnapshot(
+                hwnd=3,
+                pid=30,
+                process_name="chrome.exe",
+                window_title="Minecraft Let's Play - YouTube",
+                url="https://youtube.com/watch?v=game1",
+                is_browser=True,
+                tab_count=2,
+                fingerprint="chrome.exe|url:youtube.com/watch?v=game1",
+            )
+            yt_math = WindowSnapshot(
+                hwnd=3,
+                pid=30,
+                process_name="chrome.exe",
+                window_title="Kurvendiskussion einfach erklärt - YouTube",
+                url="https://youtube.com/watch?v=math1",
+                is_browser=True,
+                tab_count=2,
+                fingerprint="chrome.exe|url:youtube.com/watch?v=math1",
+            )
+            # Even if AI mistakenly requested domain scope on youtube.com, guardrail forces exact!
+            m_yt = mem.remember(
+                "Mathe lernen",
+                yt_gaming,
+                JudgeResult(False, "Gaming-Video", "Gaming lenkt ab.", "Schließ YouTube.", cache_scope="domain"),
+                ["Code.exe"],
+            )
+            self.assertEqual(m_yt.scope, "exact")
+            self.assertIsNotNone(mem.lookup("Mathe lernen", yt_gaming, ["Code.exe"]))
+            self.assertIsNone(mem.lookup("Mathe lernen", yt_math, ["Code.exe"]))
+
+            # 3) YouTube Shorts remembered per path prefix catches any Shorts URL without touching math videos.
+            yt_short1 = WindowSnapshot(
+                hwnd=3,
+                pid=30,
+                process_name="chrome.exe",
+                window_title="Funny Short - YouTube",
+                url="https://www.youtube.com/shorts/aaa111",
+                is_browser=True,
+                tab_count=2,
+                fingerprint="chrome.exe|url:youtube.com/shorts/aaa111",
+            )
+            yt_short2 = WindowSnapshot(
+                hwnd=3,
+                pid=30,
+                process_name="chrome.exe",
+                window_title="Another Short - YouTube",
+                url="https://www.youtube.com/shorts/bbb222",
+                is_browser=True,
+                tab_count=2,
+                fingerprint="chrome.exe|url:youtube.com/shorts/bbb222",
+            )
+            m_short = mem.remember(
+                "Mathe lernen",
+                yt_short1,
+                JudgeResult(False, "YouTube Shorts", "Shorts lenken ab.", "Schließ Shorts.", cache_scope="path"),
+                ["Code.exe"],
+            )
+            self.assertEqual(m_short.scope, "path")
+            self.assertIsNotNone(mem.lookup("Mathe lernen", yt_short2, ["Code.exe"]))
+            self.assertIsNone(mem.lookup("Mathe lernen", yt_math, ["Code.exe"]))
+
+            # 4) Non-mixed domain (twitch.tv) remembered across all subpages; clear_goal removes it.
+            twitch_a = WindowSnapshot(
+                hwnd=4,
+                pid=40,
+                process_name="chrome.exe",
+                window_title="Stream A - Twitch",
+                url="https://www.twitch.tv/streamA",
+                is_browser=True,
+                tab_count=2,
+                fingerprint="chrome.exe|url:twitch.tv/streama",
+            )
+            twitch_b = WindowSnapshot(
+                hwnd=4,
+                pid=40,
+                process_name="chrome.exe",
+                window_title="Stream B - Twitch",
+                url="https://www.twitch.tv/streamB",
+                is_browser=True,
+                tab_count=2,
+                fingerprint="chrome.exe|url:twitch.tv/streamb",
+            )
+            m_tw = mem.remember(
+                "Mathe lernen",
+                twitch_a,
+                JudgeResult(False, "Twitch", "Stream lenkt ab.", "Schließ Twitch.", cache_scope="domain"),
+                ["Code.exe"],
+            )
+            self.assertEqual(m_tw.scope, "domain")
+            self.assertIsNotNone(mem.lookup("Mathe lernen", twitch_b, ["Code.exe"]))
+            self.assertGreater(mem.clear_goal("Mathe lernen"), 0)
+            self.assertIsNone(mem.lookup("Mathe lernen", twitch_b, ["Code.exe"]))
+
+    def test_monitor_uses_persistent_goal_memory_without_repeat_ai_calls(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "cfg.json"
+            mem_path = Path(tmp) / "goal_memory.json"
+            cfg = AppConfig(api_key="key", debounce_seconds=2, countdown_seconds=5)
+            cfg.save = lambda path=cfg_path: AppConfig.save(cfg, path)  # type: ignore[method-assign]
+
+            ai_calls: list[str] = []
+            clock1 = _FakeClock()
+
+            def fake_eval(_c, _g, snap: WindowSnapshot) -> JudgeResult:
+                ai_calls.append(snap.fingerprint)
+                return JudgeResult(False, "Valorant", "Spiel lenkt ab.", "Schließ Valorant.", cache_scope="app")
+
+            mon1 = FocusMonitor(
+                cfg,
+                tts_engine=_DummyTTS(),  # type: ignore[arg-type]
+                evaluator=fake_eval,
+                closer=lambda _s, _p: CloseResult("closed_window", "ok"),
+                goal_memory=GoalMemory.load(mem_path),
+                clock=clock1,
+            )
+            self.assertTrue(mon1.start_session("Mathe lernen"))
+            mon1._timer.stop()
+
+            val1 = WindowSnapshot(
+                hwnd=910,
+                pid=999910,
+                process_name="Valorant.exe",
+                window_title="VALORANT - Lobby",
+                url="",
+                is_browser=False,
+                tab_count=None,
+                fingerprint="valorant.exe|title:valorant - lobby",
+            )
+            mon1.step_with_snapshot(val1)
+            clock1.advance(2.5)
+            mon1.step_with_snapshot(val1)
+            mon1._ai_future.result(timeout=2)
+            mon1.step_with_snapshot(val1)
+            self.assertEqual(mon1.state, "WARNING")
+            self.assertEqual(len(ai_calls), 1)
+            mon1.shutdown()
+
+            # Simulate fresh app restart loading GoalMemory from disk, even with different window title.
+            clock2 = _FakeClock()
+            mon2 = FocusMonitor(
+                cfg,
+                tts_engine=_DummyTTS(),  # type: ignore[arg-type]
+                evaluator=fake_eval,
+                closer=lambda _s, _p: CloseResult("closed_window", "ok"),
+                goal_memory=GoalMemory.load(mem_path),
+                clock=clock2,
+            )
+            self.assertTrue(mon2.start_session("Mathe lernen"))
+            mon2._timer.stop()
+
+            val2 = WindowSnapshot(
+                hwnd=911,
+                pid=999911,
+                process_name="Valorant.exe",
+                window_title="VALORANT - Match 2",
+                url="",
+                is_browser=False,
+                tab_count=None,
+                fingerprint="valorant.exe|title:valorant - match 2",
+            )
+            mon2.step_with_snapshot(val2)
+            clock2.advance(2.5)
+            mon2.step_with_snapshot(val2)
+            self.assertEqual(mon2.state, "WARNING")
+            self.assertEqual(len(ai_calls), 1)
+            mon2.shutdown()
 
 
 if __name__ == "__main__":

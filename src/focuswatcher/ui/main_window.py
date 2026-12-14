@@ -427,7 +427,7 @@ class MainWindow(QMainWindow):
         feed_header.addWidget(feed_lbl)
         feed_header.addStretch(1)
 
-        reset_overrides_btn = QPushButton("Session-Erlaubnisse zurücksetzen")
+        reset_overrides_btn = QPushButton("Ziel-Gedächtnis zurücksetzen")
         reset_overrides_btn.setObjectName("GhostBtn")
         reset_overrides_btn.clicked.connect(self.monitor.clear_session_overrides)
         feed_header.addWidget(reset_overrides_btn)
@@ -669,6 +669,18 @@ class MainWindow(QMainWindow):
         lists_grid.addWidget(self._protected_edit, 1, 1)
         layout.addLayout(lists_grid)
 
+        memory_row = QHBoxLayout()
+        memory_row.setSpacing(10)
+        self._memory_count_lbl = QLabel(
+            f"Gelernte KI-Urteile (alle Ziele): {self.monitor.goal_memory_count}"
+        )
+        self._memory_count_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px;")
+        clear_mem_btn = QPushButton("Gesamtes KI-Gedächtnis leeren")
+        clear_mem_btn.clicked.connect(self._on_clear_all_memory)
+        memory_row.addWidget(self._memory_count_lbl, 1)
+        memory_row.addWidget(clear_mem_btn)
+        layout.addLayout(memory_row)
+
         layout.addWidget(self._make_hairline())
 
         # Section 5: GitHub Updates.
@@ -772,6 +784,7 @@ class MainWindow(QMainWindow):
         self.monitor.error_occurred.connect(self._on_error_occurred)
         self.monitor.phone_reminder_show.connect(lambda: self.phone_overlay.show_animation(0.0))
         self.monitor.phone_reminder_hide.connect(self.phone_overlay.dismiss)
+        self.monitor.memory_updated.connect(self._on_memory_updated)
 
         self.eye_overlay.open_requested.connect(self.bring_to_front)
         self.eye_overlay.pause_toggled.connect(self.monitor.toggle_pause)
@@ -805,6 +818,17 @@ class MainWindow(QMainWindow):
 
     def _on_phone_reminder_toggled(self, enabled: bool) -> None:
         self._phone_minutes_spin.setEnabled(enabled)
+
+    def _on_memory_updated(self, count: int) -> None:
+        self._memory_count_lbl.setText(f"Gelernte KI-Urteile (alle Ziele): {count}")
+
+    def _on_clear_all_memory(self) -> None:
+        removed = self.monitor.clear_all_goal_memory()
+        QMessageBox.information(
+            self,
+            APP_NAME,
+            f"Gesamtes KI-Gedächtnis geleert ({removed} gespeicherte Urteile entfernt).",
+        )
 
     def _on_eye_size_changed(self, value: int) -> None:
         self._eye_size_lbl.setText(f"{value} px")

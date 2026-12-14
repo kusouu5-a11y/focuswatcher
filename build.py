@@ -45,6 +45,7 @@ LIESMICH_TEXT = """FocusWatcher - Dein KI-Fokus-Assistent für Windows
 - Bei einer Ablenkung spricht die App per Edge-TTS genau aus, was du schließen sollst.
 - Discord und Spotify werden standardmäßig ignoriert (unter Einstellungen -> Programm-Regeln anpassbar).
 - Wenn ein Tab fälschlich gemeldet wird, klicke "Passt zum Ziel" -> "Screenshot-Beweis senden": Die KI prüft dann einmalig per Screenshot im Arbeitsspeicher, ob der Inhalt wirklich passt.
+- Smartes Ziel-Gedächtnis: FocusWatcher merkt sich KI-Urteile pro Fokus-Ziel dauerhaft (z. B. Spiele pro .exe, reine Unterhaltungsseiten pro Domain, YouTube Shorts pro Bereich). Gemischte Plattformen wie YouTube werden nie pauschal blockiert, damit neue Lernvideos weiterhin erlaubt bleiben.
 - Handy-weg Erinnerung: Nach 3 Minuten ohne Maus-/Tastatureingabe erscheint eine Vollbild-Animation mit durchgestrichenem Handy (pausiert automatisch bei laufenden Videos, ignoriert aber Spotify; unter Einstellungen von 1-15 Min anpassbar).
 - Updates: FocusWatcher prüft beim Start automatisch GitHub (kusouu5-a11y/focuswatcher) auf neue Releases und installiert sie auf Wunsch automatisch (unter Einstellungen -> Updates anpassbar; dein API-Key bleibt erhalten).
 - Schließt du das Tab/Fenster nicht innerhalb von 10 Sekunden, wird bei Browsern nur der aktive Tab (Ctrl+W) geschlossen. Ist nur noch 1 Tab offen oder arbeitest du in einem geschützten Editor (Word, VS Code), wird nur minimiert.

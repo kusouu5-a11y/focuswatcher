@@ -16,10 +16,19 @@ from focuswatcher.ai_judge import (
     evaluate_window,
 )
 from focuswatcher.config import AppConfig
+from focuswatcher.goal_memory import GoalMemory
 from focuswatcher.idle_detector import IdlePhoneWatcher, get_idle_seconds, has_active_media_audio
 from focuswatcher.tts_engine import TTSEngine
 from focuswatcher.window_closer import CloseResult, close_target
 from focuswatcher.window_inspector import WindowSnapshot, get_active_window
+
+
+_SCOPE_LABELS: dict[str, str] = {
+    "app": "Programm",
+    "domain": "Domain",
+    "path": "Bereich",
+    "exact": "Seite",
+}
 
 
 class FocusMonitor(QObject):
@@ -38,6 +47,7 @@ class FocusMonitor(QObject):
     error_occurred = Signal(str)
     phone_reminder_show = Signal()
     phone_reminder_hide = Signal()
+    memory_updated = Signal(int)
 
     def __init__(
         self,
@@ -49,6 +59,7 @@ class FocusMonitor(QObject):
         closer: Callable[[WindowSnapshot, list[str]], CloseResult] = close_target,
         idle_provider: Callable[[], float] = get_idle_seconds,
         audio_provider: Callable[[], bool] = has_active_media_audio,
+        goal_memory: Optional[GoalMemory] = None,
         clock: Callable[[], float] = time.monotonic,
         parent: Optional[QObject] = None,
     ) -> None:
@@ -61,6 +72,7 @@ class FocusMonitor(QObject):
         self._closer = closer
         self._idle_provider = idle_provider
         self._audio_provider = audio_provider
+        self._goal_memory = goal_memory if goal_memory is not None else GoalMemory.load()
         self._clock = clock
         self._own_pid = os.getpid()
 
@@ -78,7 +90,6 @@ class FocusMonitor(QObject):
         self._last_audio_active = False
         self._last_audio_poll_ts = -1e9
 
-        self._session_cache: dict[str, JudgeResult] = {}
         self._session_whitelist: set[str] = set()
         self._proof_rejected: set[str] = set()
 
@@ -142,7 +153,6 @@ class FocusMonitor(QObject):
 
         self._running = True
         self._paused = False
-        self._session_cache.clear()
         self._session_whitelist.clear()
         self._proof_rejected.clear()
         self._candidate_fp = ""
@@ -204,12 +214,27 @@ class FocusMonitor(QObject):
             self._set_state("FOCUSED", f"Fokus fortgesetzt: {self._goal}")
             self.log_entry.emit("info", "Session fortgesetzt.")
 
+    @property
+    def goal_memory_count(self) -> int:
+        """Return total number of persistent learned judgments across all goals."""
+        return self._goal_memory.total_entries()
+
     def clear_session_overrides(self) -> None:
-        """Clear session whitelist, rejected proof set, and AI cache."""
-        self._session_cache.clear()
+        """Clear session whitelist, rejected proof set, and learned verdicts for the active goal."""
+        removed = self._goal_memory.clear_goal(self._goal) if self._goal else 0
         self._session_whitelist.clear()
         self._proof_rejected.clear()
-        self.log_entry.emit("info", "Session-Erlaubnisse und KI-Cache zurückgesetzt.")
+        self.memory_updated.emit(self._goal_memory.total_entries())
+        self.log_entry.emit("info", f"Ziel-Gedächtnis zurückgesetzt ({removed} gemerkte Urteile gelöscht).")
+
+    def clear_all_goal_memory(self) -> int:
+        """Clear all learned AI verdicts across all goals and persist immediately."""
+        removed = self._goal_memory.clear_all()
+        self._session_whitelist.clear()
+        self._proof_rejected.clear()
+        self.memory_updated.emit(self._goal_memory.total_entries())
+        self.log_entry.emit("info", f"Gesamtes KI-Gedächtnis geleert ({removed} Einträge entfernt).")
+        return removed
 
     @property
     def warning_target(self) -> Optional[WindowSnapshot]:
@@ -397,15 +422,20 @@ class FocusMonitor(QObject):
             self._candidate_fp = fp
             self._candidate_since = now
 
-        cached = self._session_cache.get(fp)
-        if cached is not None:
-            if cached.on_task:
-                self._set_state("FOCUSED", f"Passt zum Ziel: {cached.short_label}")
+        match = self._goal_memory.lookup(self._goal, snapshot, self.config.protected_editors)
+        if match is not None:
+            scope_label = _SCOPE_LABELS.get(match.scope, "Seite")
+            if match.result.on_task:
+                self._set_state("FOCUSED", f"Gemerkt ({scope_label}): {match.result.short_label}")
                 return
             if now - self._candidate_since < self.config.debounce_seconds:
-                self._set_state("DEBOUNCING", f"Prüfe Fokus ({snapshot.process_name})...")
+                self._set_state("DEBOUNCING", f"Gemerkt ({scope_label}) – Puffer ({snapshot.process_name})...")
                 return
-            self._start_warning(snapshot, cached)
+            self.log_entry.emit(
+                "warn",
+                f"Gemerkt ({scope_label}) – Ablenkung ({match.result.short_label}): {match.result.reason}",
+            )
+            self._start_warning(snapshot, match.result)
             return
 
         if now - self._candidate_since < self.config.debounce_seconds:
@@ -439,13 +469,15 @@ class FocusMonitor(QObject):
             self.log_entry.emit("error", msg)
             return
 
-        self._session_cache[target.fingerprint] = result
+        match = self._goal_memory.remember(self._goal, target, result, self.config.protected_editors)
+        self.memory_updated.emit(self._goal_memory.total_entries())
+        scope_label = _SCOPE_LABELS.get(match.scope, "Seite")
         if result.on_task:
-            self.log_entry.emit("ok", f"Passt zum Ziel ({result.short_label}): {result.reason}")
+            self.log_entry.emit("ok", f"Passt zum Ziel ({result.short_label}, gemerkt: {scope_label}): {result.reason}")
             if target.fingerprint == self._candidate_fp:
                 self._set_state("FOCUSED", f"Passt zum Ziel: {result.short_label}")
         else:
-            self.log_entry.emit("warn", f"Ablenkung ({result.short_label}): {result.reason}")
+            self.log_entry.emit("warn", f"Ablenkung ({result.short_label}, gemerkt: {scope_label}): {result.reason}")
             if target.fingerprint == self._candidate_fp:
                 self._start_warning(target, result)
 
@@ -494,7 +526,14 @@ class FocusMonitor(QObject):
 
         if result.on_task:
             self._session_whitelist.add(target.fingerprint)
-            self._session_cache[target.fingerprint] = result
+            self._goal_memory.remember(
+                self._goal,
+                target,
+                result,
+                self.config.protected_editors,
+                scope_override="exact",
+            )
+            self.memory_updated.emit(self._goal_memory.total_entries())
             self.log_entry.emit("ok", f"Screenshot-Beweis akzeptiert ({result.short_label}): {result.reason}")
             self._clear_warning("proof_accepted")
             return

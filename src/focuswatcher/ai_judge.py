@@ -28,6 +28,7 @@ class JudgeResult:
     short_label: str
     reason: str
     voice_message: str
+    cache_scope: str = "exact"
 
 
 _SYSTEM_PROMPT = """Du bist FocusWatcher, ein strenger aber fairer Fokus-Assistent auf Windows.
@@ -41,6 +42,11 @@ Regeln:
    - "short_label": string (kurzes deutsches Label, z.B. "YouTube-Unterhaltung" oder "Mathe-Skript")
    - "reason": string (1 kurzer deutscher Satz, warum es passt oder ablenkt)
    - "voice_message": string (leer "" wenn on_task true ist; wenn on_task false ist, ein konkreter, natürlicher gesprochener deutscher Satz von maximal 22 Wörtern, der genau nennt, was der Nutzer gerade macht, und ihn bittet, das Fenster/den Tab zu schließen und sich wieder auf sein Ziel zu fokussieren — z.B. "Bitte hör auf, YouTube-Videos zu schauen, schließ das Fenster und fokussier dich weiter auf Mathe lernen.")
+   - "cache_scope": string, wie lange sich FocusWatcher das Urteil für dieses Fokus-Ziel merken darf:
+     * "app" = nur für Desktop-Programme/Spiele, die als Ganzes zu diesem Ziel immer passen oder ablenken (z.B. Spiel wie Valorant/Minecraft/CS2/Steam -> false). NIEMALS für Browser oder Editoren!
+     * "domain" = für Websites, deren gesamte Domain eindeutig Unterhaltung/Ablenkung oder Lernplattform ist (z.B. twitch.tv, netflix.com, tiktok.com, instagram.com, 9gag.com). NIEMALS für gemischte Plattformen wie youtube.com, google.com, reddit.com oder wikipedia.org!
+     * "path" = für klare Ablenkungs-Bereiche auf gemischten Plattformen wie youtube.com/shorts oder youtube.com/feed.
+     * "exact" = für einzelne konkrete Seiten oder Videos (z.B. ein konkretes YouTube-Video ?v=...), bei denen es vom Inhalt/Titel abhängt.
 """
 
 
@@ -94,6 +100,8 @@ def parse_judge_json(raw_text: str, goal: str, snapshot: WindowSnapshot) -> Judg
     short_label = str(data.get("short_label") or snapshot.process_name).strip()
     reason = str(data.get("reason") or ("Passt zum Ziel." if on_task else "Lenkt vom Ziel ab.")).strip()
     voice_message = str(data.get("voice_message") or "").strip()
+    raw_scope = str(data.get("cache_scope") or "exact").strip().lower()
+    cache_scope = raw_scope if raw_scope in ("exact", "path", "domain", "app") else "exact"
 
     if not on_task and not voice_message:
         voice_message = (
@@ -107,6 +115,7 @@ def parse_judge_json(raw_text: str, goal: str, snapshot: WindowSnapshot) -> Judg
         short_label=short_label,
         reason=reason,
         voice_message=voice_message,
+        cache_scope=cache_scope,
     )
 
 

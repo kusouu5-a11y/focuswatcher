@@ -2,6 +2,11 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.4.0 (2026-12-14) – Smartes KI-Gedächtnis pro Fokus-Ziel
+- Dauerhaftes KI-Gedächtnis pro Fokus-Ziel (goal_memory.json): Einmal bewertete Spiele, Websites und Videos werden über Sessions und Neustarts hinweg gemerkt, sodass die KI nicht immer wieder neu prüfen muss.
+- Intelligente Reichweite mit Schutz für Lernplattformen: Spiele werden pro Programm (.exe), reine Unterhaltungsseiten (z. B. Twitch, TikTok, Netflix) pro Domain und YouTube Shorts pro Bereich gemerkt – gemischte Plattformen wie YouTube werden dagegen niemals pauschal gesperrt, sodass neue Mathe-Lernvideos weiterhin erkannt und erlaubt werden.
+- Screenshot-Beweis überschreibt gemerkte Urteile für die jeweilige Seite; im Fokus-Tab („Ziel-Gedächtnis zurücksetzen“) und in den Einstellungen („Gesamtes KI-Gedächtnis leeren“) jederzeit löschbar.
+
 ## v1.3.0 (2026-12-14) – Handy-weg Vollbild-Animation bei Inaktivität
 - Neue Vollbild-Animation ohne Text (Clean-Stil: großes durchgestrichenes Handy-Symbol), die nach 3 Minuten ohne Maus-/Tastaturaktivität sanft eingeblendet wird und bei Bewegung sofort wieder ausblendet.
 - Intelligenter Video-Schutz über Windows-Audio-Erkennung (WASAPI): Laufende Lernvideos (z. B. Browser, VLC) pausieren den Inaktivitäts-Timer inklusive Nachlaufzeit; Spotify und Discord werden bewusst ignoriert, damit Musik die Erinnerung nicht blockiert.

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from focuswatcher import APP_NAME
 from focuswatcher.config import AppConfig
+from focuswatcher.goal_memory import GoalMemory
 from focuswatcher.monitor import FocusMonitor
 from focuswatcher.tts_engine import TTSEngine
 from focuswatcher.ui.changelog_dialog import ChangelogDialog
@@ -49,7 +50,7 @@ def _run_smoke_test() -> int:
 
     cfg = AppConfig()
     tts = TTSEngine()
-    monitor = FocusMonitor(cfg, tts_engine=tts)
+    monitor = FocusMonitor(cfg, tts_engine=tts, goal_memory=GoalMemory(path=None))
     eye = EyeOverlayWindow(
         cfg.eye_size, cfg.eye_x, cfg.eye_y, show_checking_yellow=cfg.show_checking_yellow
     )
@@ -75,7 +76,7 @@ def _render_preview(out_dir: str) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     cfg = AppConfig(api_key="demo-key", last_goal="Mathe lernen", eye_size=72)
     tts = TTSEngine()
-    monitor = FocusMonitor(cfg, tts_engine=tts)
+    monitor = FocusMonitor(cfg, tts_engine=tts, goal_memory=GoalMemory(path=None))
     eye = EyeOverlayWindow(
         cfg.eye_size, cfg.eye_x, cfg.eye_y, show_checking_yellow=cfg.show_checking_yellow
     )

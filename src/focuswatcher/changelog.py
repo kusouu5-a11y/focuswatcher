@@ -17,6 +17,16 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.4.0",
+        date="2026-12-14",
+        title="Smartes KI-Gedächtnis pro Fokus-Ziel",
+        changes=(
+            "Dauerhaftes KI-Gedächtnis pro Fokus-Ziel (goal_memory.json): Einmal bewertete Spiele, Websites und Videos werden über Sessions und Neustarts hinweg gemerkt, sodass die KI nicht immer wieder neu prüfen muss.",
+            "Intelligente Reichweite mit Schutz für Lernplattformen: Spiele werden pro Programm (.exe), reine Unterhaltungsseiten (z. B. Twitch, TikTok, Netflix) pro Domain und YouTube Shorts pro Bereich gemerkt – gemischte Plattformen wie YouTube werden dagegen niemals pauschal gesperrt, sodass neue Mathe-Lernvideos weiterhin erkannt und erlaubt werden.",
+            "Screenshot-Beweis überschreibt gemerkte Urteile für die jeweilige Seite; im Fokus-Tab („Ziel-Gedächtnis zurücksetzen“) und in den Einstellungen („Gesamtes KI-Gedächtnis leeren“) jederzeit löschbar.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.3.0",
         date="2026-12-14",
         title="Handy-weg Vollbild-Animation bei Inaktivität",
