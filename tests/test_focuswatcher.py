@@ -12,6 +12,8 @@ import zipfile
 from pathlib import Path
 
 import httpx
+from PySide6.QtCore import QRectF
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,10 +29,12 @@ from focuswatcher.ai_judge import (  # noqa: E402
 )
 from focuswatcher.changelog import CHANGELOG_ENTRIES, format_changelog_markdown  # noqa: E402
 from focuswatcher.config import AppConfig  # noqa: E402
+from focuswatcher.idle_detector import IdlePhoneWatcher  # noqa: E402
 from focuswatcher.monitor import FocusMonitor  # noqa: E402
 from focuswatcher.tts_engine import TTSEngine  # noqa: E402
 from focuswatcher.ui.changelog_dialog import ChangelogDialog  # noqa: E402
 from focuswatcher.ui.eye_overlay import EyeOverlayWindow  # noqa: E402
+from focuswatcher.ui.phone_ban_overlay import paint_phone_ban_frame  # noqa: E402
 from focuswatcher.ui.resources import EYE_STATE_COLORS  # noqa: E402
 from focuswatcher.updater import (  # noqa: E402
     can_write_install_dir,
@@ -563,11 +567,12 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.2.5")
+        self.assertEqual(APP_VERSION, "1.3.0")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.2.5")
+        self.assertEqual(versions[0], "1.3.0")
+        self.assertIn("1.2.5", versions)
         self.assertIn("1.2.4", versions)
         self.assertIn("1.2.3", versions)
         self.assertIn("1.2.2", versions)
@@ -889,6 +894,93 @@ class FocusWatcherTests(unittest.TestCase):
                 monitor.step_with_snapshot(snap2)
             self.assertEqual(len(close_calls), 1)
             monitor.shutdown()
+
+    def test_config_phone_reminder_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "cfg.json"
+            cfg = AppConfig(phone_reminder_enabled=False, phone_reminder_minutes=4)
+            cfg.save(cfg_path)
+            loaded = AppConfig.load(cfg_path)
+            self.assertFalse(loaded.phone_reminder_enabled)
+            self.assertEqual(loaded.phone_reminder_minutes, 4)
+
+            # Clamps out-of-range values safely.
+            cfg_path.write_text('{"phone_reminder_minutes": 99}', encoding="utf-8")
+            clamped = AppConfig.load(cfg_path)
+            self.assertTrue(clamped.phone_reminder_enabled)
+            self.assertEqual(clamped.phone_reminder_minutes, 15)
+
+    def test_idle_phone_watcher_and_monitor_integration(self) -> None:
+        clock = _FakeClock()
+        watcher = IdlePhoneWatcher(clock=clock, media_grace_seconds=8.0)
+
+        # Below threshold -> hidden
+        clock.advance(100)
+        self.assertEqual(watcher.evaluate(100.0, False, 180, True), "keep_hidden")
+
+        # Video audio playing while user isn't touching mouse -> suppress and reset anchor
+        clock.advance(90)
+        self.assertEqual(watcher.evaluate(190.0, True, 180, True), "keep_hidden")
+        # Within 8s grace after video stops -> still suppressed
+        clock.advance(5)
+        self.assertEqual(watcher.evaluate(195.0, False, 180, True), "keep_hidden")
+        # Even after grace expires, user gets a fresh full 180s countdown after video ended
+        clock.advance(10)
+        self.assertEqual(watcher.evaluate(205.0, False, 180, True), "keep_hidden")
+        clock.advance(171)
+        self.assertEqual(watcher.evaluate(376.0, False, 180, True), "show")
+        self.assertTrue(watcher.is_active)
+
+        # Input resumes -> hide
+        self.assertEqual(watcher.evaluate(0.3, False, 180, True), "hide")
+        self.assertFalse(watcher.is_active)
+
+        # Monitor integration: hides when disabled, warning starts, or session stops
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "cfg.json"
+            cfg = AppConfig(api_key="key", phone_reminder_enabled=True, phone_reminder_minutes=1)
+            cfg.save = lambda path=cfg_path: AppConfig.save(cfg, path)  # type: ignore[method-assign]
+            mon_clock = _FakeClock()
+            tts = _DummyTTS()
+            monitor = FocusMonitor(
+                cfg,
+                tts_engine=tts,  # type: ignore[arg-type]
+                evaluator=lambda _c, _g, _s: JudgeResult(False, "YouTube", "Ablenkung", "Schließ den Tab."),
+                closer=lambda _s, _p: CloseResult("closed_tab", "ok"),
+                clock=mon_clock,
+            )
+            monitor._timer.stop()
+
+            shown: list[bool] = []
+            hidden: list[bool] = []
+            monitor.phone_reminder_show.connect(lambda: shown.append(True))
+            monitor.phone_reminder_hide.connect(lambda: hidden.append(True))
+
+            self.assertTrue(monitor.start_session("Mathe lernen"))
+            monitor._timer.stop()
+
+            mon_clock.advance(61)
+            self.assertEqual(monitor.step_phone_idle(61.0, False), "show")
+            self.assertEqual(len(shown), 1)
+
+            # Stopping session hides active phone overlay
+            monitor.stop_session()
+            self.assertEqual(len(hidden), 1)
+            monitor.shutdown()
+
+    def test_phone_ban_frame_renders_cleanly(self) -> None:
+        _app = QApplication.instance() or QApplication([])
+        for ts in (0.20, 0.65, 1.05, 2.00):
+            pix = QPixmap(640, 360)
+            pix.fill(QColor(0, 0, 0, 0))
+            painter = QPainter(pix)
+            try:
+                paint_phone_ban_frame(painter, QRectF(0, 0, 640, 360), t=ts)
+            finally:
+                painter.end()
+            img = pix.toImage()
+            self.assertEqual(img.width(), 640)
+            self.assertGreater(img.pixelColor(320, 180).alpha(), 0)
 
 
 if __name__ == "__main__":

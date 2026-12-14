@@ -56,6 +56,7 @@ from focuswatcher.updater import (
 from focuswatcher.ui.changelog_dialog import ChangelogDialog
 from focuswatcher.ui.countdown_overlay import CountdownOverlay
 from focuswatcher.ui.eye_overlay import EyeOverlayWindow
+from focuswatcher.ui.phone_ban_overlay import PhoneBanOverlay
 from focuswatcher.ui.resources import create_app_icon, render_eye_pixmap
 from focuswatcher.ui.theme import (
     ACCENT_AMBER,
@@ -149,6 +150,7 @@ class MainWindow(QMainWindow):
         monitor: FocusMonitor,
         eye_overlay: EyeOverlayWindow,
         countdown_overlay: CountdownOverlay,
+        phone_overlay: Optional[PhoneBanOverlay] = None,
         show_eye: bool = True,
         check_updates_on_start: bool = True,
     ) -> None:
@@ -157,6 +159,7 @@ class MainWindow(QMainWindow):
         self.monitor = monitor
         self.eye_overlay = eye_overlay
         self.countdown_overlay = countdown_overlay
+        self.phone_overlay = phone_overlay or PhoneBanOverlay()
         self._quitting = False
         self._test_thread: Optional[_ConnectionTestThread] = None
         self._update_check_thread: Optional[_UpdateCheckThread] = None
@@ -619,6 +622,35 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self._make_hairline())
 
+        # Section 3b: Fullscreen Phone Reminder on Idle.
+        layout.addWidget(self._section_title("HANDY-ERINNERUNG (INAKTIVITÄT)"))
+        phone_grid = QGridLayout()
+        phone_grid.setHorizontalSpacing(14)
+        phone_grid.setVerticalSpacing(10)
+        phone_grid.setColumnStretch(1, 1)
+
+        self._phone_reminder_check = QCheckBox(
+            "Handy-weg Vollbild-Animation bei Inaktivität anzeigen (pausiert bei Videos)"
+        )
+        self._phone_reminder_check.setChecked(self.config.phone_reminder_enabled)
+        self._phone_reminder_check.toggled.connect(self._on_phone_reminder_toggled)
+        phone_grid.addWidget(self._phone_reminder_check, 0, 0, 1, 3)
+
+        phone_grid.addWidget(self._field_label("Inaktivität bis Anzeige (Min.)"), 1, 0)
+        self._phone_minutes_spin = QSpinBox()
+        self._phone_minutes_spin.setButtonSymbols(QAbstractSpinBox.PlusMinus)
+        self._phone_minutes_spin.setRange(1, 15)
+        self._phone_minutes_spin.setValue(max(1, min(15, self.config.phone_reminder_minutes)))
+        phone_grid.addWidget(self._phone_minutes_spin, 1, 1)
+
+        test_phone_btn = QPushButton("Animation testen")
+        test_phone_btn.clicked.connect(lambda: self.phone_overlay.show_animation(preview_grace_s=0.65))
+        phone_grid.addWidget(test_phone_btn, 1, 2)
+        layout.addLayout(phone_grid)
+        self._on_phone_reminder_toggled(self._phone_reminder_check.isChecked())
+
+        layout.addWidget(self._make_hairline())
+
         # Section 4: App Rules.
         layout.addWidget(self._section_title("PROGRAMM-REGELN"))
         lists_grid = QGridLayout()
@@ -738,6 +770,8 @@ class MainWindow(QMainWindow):
         self.monitor.stats_updated.connect(self._on_stats_updated)
         self.monitor.log_entry.connect(self._on_log_entry)
         self.monitor.error_occurred.connect(self._on_error_occurred)
+        self.monitor.phone_reminder_show.connect(lambda: self.phone_overlay.show_animation(0.0))
+        self.monitor.phone_reminder_hide.connect(self.phone_overlay.dismiss)
 
         self.eye_overlay.open_requested.connect(self.bring_to_front)
         self.eye_overlay.pause_toggled.connect(self.monitor.toggle_pause)
@@ -769,6 +803,9 @@ class MainWindow(QMainWindow):
     def _on_auto_update_toggled(self, enabled: bool) -> None:
         self._auto_install_check.setEnabled(enabled)
 
+    def _on_phone_reminder_toggled(self, enabled: bool) -> None:
+        self._phone_minutes_spin.setEnabled(enabled)
+
     def _on_eye_size_changed(self, value: int) -> None:
         self._eye_size_lbl.setText(f"{value} px")
         self.eye_overlay.set_eye_size(value)
@@ -792,6 +829,8 @@ class MainWindow(QMainWindow):
             eye_x=-1 if self.eye_overlay.is_auto_centered else self.eye_overlay.x(),
             eye_y=self.eye_overlay.y(),
             show_checking_yellow=self._show_yellow_check.isChecked(),
+            phone_reminder_enabled=self._phone_reminder_check.isChecked(),
+            phone_reminder_minutes=self._phone_minutes_spin.value(),
             last_goal=self._goal_input.text().strip(),
             auto_check_updates=self._auto_update_check.isChecked(),
             auto_install_updates=self._auto_install_check.isChecked(),
@@ -1138,6 +1177,7 @@ class MainWindow(QMainWindow):
             if thread is not None and thread.isRunning():
                 thread.wait(3000)
         self.countdown_overlay.hide()
+        self.phone_overlay.force_hide()
         self.eye_overlay.hide()
         self._tray.hide()
         QApplication.quit()

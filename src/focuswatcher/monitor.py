@@ -16,6 +16,7 @@ from focuswatcher.ai_judge import (
     evaluate_window,
 )
 from focuswatcher.config import AppConfig
+from focuswatcher.idle_detector import IdlePhoneWatcher, get_idle_seconds, has_active_media_audio
 from focuswatcher.tts_engine import TTSEngine
 from focuswatcher.window_closer import CloseResult, close_target
 from focuswatcher.window_inspector import WindowSnapshot, get_active_window
@@ -35,6 +36,8 @@ class FocusMonitor(QObject):
     stats_updated = Signal(dict)
     log_entry = Signal(str, str)
     error_occurred = Signal(str)
+    phone_reminder_show = Signal()
+    phone_reminder_hide = Signal()
 
     def __init__(
         self,
@@ -44,6 +47,8 @@ class FocusMonitor(QObject):
         evaluator: Callable[[AppConfig, str, WindowSnapshot], JudgeResult] = evaluate_window,
         proof_evaluator: Callable[[AppConfig, str, WindowSnapshot, bytes], JudgeResult] = evaluate_screenshot_proof,
         closer: Callable[[WindowSnapshot, list[str]], CloseResult] = close_target,
+        idle_provider: Callable[[], float] = get_idle_seconds,
+        audio_provider: Callable[[], bool] = has_active_media_audio,
         clock: Callable[[], float] = time.monotonic,
         parent: Optional[QObject] = None,
     ) -> None:
@@ -54,6 +59,8 @@ class FocusMonitor(QObject):
         self._evaluator = evaluator
         self._proof_evaluator = proof_evaluator
         self._closer = closer
+        self._idle_provider = idle_provider
+        self._audio_provider = audio_provider
         self._clock = clock
         self._own_pid = os.getpid()
 
@@ -65,6 +72,11 @@ class FocusMonitor(QObject):
         self._paused = False
         self._state = "IDLE"
         self._goal = ""
+
+        self._phone_watcher = IdlePhoneWatcher(clock=self._clock)
+        self._audio_future: Optional[Future[bool]] = None
+        self._last_audio_active = False
+        self._last_audio_poll_ts = -1e9
 
         self._session_cache: dict[str, JudgeResult] = {}
         self._session_whitelist: set[str] = set()
@@ -106,6 +118,8 @@ class FocusMonitor(QObject):
         self.config = config
         if not config.voice_enabled:
             self.tts.stop()
+        if not config.phone_reminder_enabled:
+            self._reset_phone_watcher()
         if self._timer.isActive():
             self._timer.setInterval(self.config.poll_interval_ms)
 
@@ -138,6 +152,7 @@ class FocusMonitor(QObject):
         self._self_corrected_count = 0
         self._auto_closed_count = 0
         self._last_second_tick = self._clock()
+        self._reset_phone_watcher()
 
         self._set_state("FOCUSED", f"Fokus aktiv: {self._goal}")
         self._emit_stats()
@@ -156,6 +171,7 @@ class FocusMonitor(QObject):
         self._ai_target = None
         self._proof_future = None
         self._proof_target = None
+        self._reset_phone_watcher()
         self.tts.stop()
 
         if self._warning_target is not None:
@@ -174,6 +190,7 @@ class FocusMonitor(QObject):
         self._paused = not self._paused
         if self._paused:
             self.tts.stop()
+            self._reset_phone_watcher()
             if self._warning_target is not None:
                 self._warning_target = None
                 self._warning_result = None
@@ -183,6 +200,7 @@ class FocusMonitor(QObject):
         else:
             self._candidate_fp = ""
             self._last_second_tick = self._clock()
+            self._reset_phone_watcher()
             self._set_state("FOCUSED", f"Fokus fortgesetzt: {self._goal}")
             self.log_entry.emit("info", "Session fortgesetzt.")
 
@@ -248,6 +266,25 @@ class FocusMonitor(QObject):
             self._handle_proof_result()
         if self._ai_future is not None and self._ai_future.done():
             self._handle_ai_result()
+        if self._audio_future is not None and self._audio_future.done():
+            try:
+                self._last_audio_active = bool(self._audio_future.result())
+            except Exception:
+                self._last_audio_active = False
+            finally:
+                self._audio_future = None
+
+        idle_seconds = self._idle_provider()
+        if (
+            self.config.phone_reminder_enabled
+            and self._warning_target is None
+            and idle_seconds >= 2.0
+            and (now - self._last_audio_poll_ts) >= 2.0
+            and self._audio_future is None
+        ):
+            self._last_audio_poll_ts = now
+            self._audio_future = self._executor.submit(self._audio_provider)
+        self.step_phone_idle(idle_seconds, self._last_audio_active)
 
         # Check completed inspection call or start a new one.
         if self._inspect_future is not None:
@@ -272,6 +309,37 @@ class FocusMonitor(QObject):
         if self._ai_future is not None and self._ai_future.done():
             self._handle_ai_result()
         self._process_snapshot(snapshot)
+
+    def step_phone_idle(self, idle_seconds: float, media_audio_active: bool) -> str:
+        """Evaluate idle phone reminder state synchronously and emit overlay signals."""
+        if not self._running or self._paused or self._warning_target is not None:
+            if self._phone_watcher.is_active:
+                self._phone_watcher.reset()
+                self.phone_reminder_hide.emit()
+                return "hide"
+            return "keep_hidden"
+
+        action = self._phone_watcher.evaluate(
+            idle_seconds=idle_seconds,
+            media_audio_active=media_audio_active,
+            threshold_seconds=max(1, int(self.config.phone_reminder_minutes)) * 60,
+            enabled=bool(self.config.phone_reminder_enabled),
+        )
+        if action == "show":
+            self.phone_reminder_show.emit()
+            self.log_entry.emit("info", "Inaktivität erkannt – Handy-weg Erinnerung angezeigt.")
+        elif action == "hide":
+            self.phone_reminder_hide.emit()
+        return action
+
+    def _reset_phone_watcher(self) -> None:
+        was_active = self._phone_watcher.is_active
+        self._phone_watcher.reset()
+        self._audio_future = None
+        self._last_audio_active = False
+        self._last_audio_poll_ts = -1e9
+        if was_active:
+            self.phone_reminder_hide.emit()
 
     def _is_ignored_snapshot(self, snapshot: Optional[WindowSnapshot]) -> bool:
         if snapshot is None:
@@ -382,6 +450,7 @@ class FocusMonitor(QObject):
                 self._start_warning(target, result)
 
     def _start_warning(self, snapshot: WindowSnapshot, result: JudgeResult) -> None:
+        self._reset_phone_watcher()
         self._distractions_count += 1
         self._warning_target = snapshot
         self._warning_result = result

@@ -2,13 +2,18 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.3.0 (2026-12-14) – Handy-weg Vollbild-Animation bei Inaktivität
+- Neue Vollbild-Animation ohne Text (Clean-Stil: großes durchgestrichenes Handy-Symbol), die nach 3 Minuten ohne Maus-/Tastaturaktivität sanft eingeblendet wird und bei Bewegung sofort wieder ausblendet.
+- Intelligenter Video-Schutz über Windows-Audio-Erkennung (WASAPI): Laufende Lernvideos (z. B. Browser, VLC) pausieren den Inaktivitäts-Timer inklusive Nachlaufzeit; Spotify und Discord werden bewusst ignoriert, damit Musik die Erinnerung nicht blockiert.
+- Unter Einstellungen -> Handy-Erinnerung ein-/ausschaltbar, Zeit frei anpassbar (1–15 Minuten) und direkt per „Animation testen“ vorschau-bar.
+
 ## v1.2.5 (2026-12-13) – Auto-Updater 100%-Absturz behoben
-- Auto-Updater von cmd-Batch auf einen sauberen PowerShell-Updater umgestellt (wartet per `Wait-Process` zuverlässig aufs Programmende, unterstützt Leerzeichen & Umlaute und aktualisiert `_internal` + `FocusWatcher.exe` sicher ohne fremde Ordnerdateien zu löschen).
-- 100%-Crash nach dem Download behoben: Hintergrund-Threads (`QThread`) werden vor dem Beenden sauber abgewartet und der Entpack-Status live angezeigt.
+- Auto-Updater von cmd-Batch auf einen sauberen PowerShell-Updater umgestellt (wartet per Wait-Process zuverlässig aufs Programmende, unterstützt Leerzeichen & Umlaute und aktualisiert _internal + FocusWatcher.exe sicher ohne fremde Ordnerdateien zu löschen).
+- 100%-Crash nach dem Download behoben: Hintergrund-Threads (QThread) werden vor dem Beenden sauber abgewartet und der Entpack-Status live angezeigt.
 - Schreibrechte im Programmordner werden vor dem Update-Start geprüft.
 
 ## v1.2.4 (2026-12-13) – Sauberer Schockwellen-Alarm statt Glitch-Slices
-- Chaotische Glitch-Slices entfernt: Stattdessen zuckt das ganze Auge knackig mit dezentem Echo, leuchtendem rotem Ausrufezeichen (`!`) und einem pulsierenden roten Alarm-Ring.
+- Chaotische Glitch-Slices entfernt: Stattdessen zuckt das ganze Auge knackig mit dezentem Echo, leuchtendem rotem Ausrufezeichen (!) und einem pulsierenden roten Alarm-Ring.
 
 ## v1.2.3 (2026-12-13) – Gezieltes Blinzeln & optionale gelbe Prüf-Phase
 - Zwischendurch-Blinzeln entfernt: Das Auge blinzelt jetzt nur noch beim Start, beim Beenden (vor dem langsamen Schließen) und wenn man direkt darauf klickt.
@@ -19,7 +24,7 @@ Alle Änderungen an **FocusWatcher** im Überblick:
 
 ## v1.2.1 (2026-12-13) – Rotes Ausrufezeichen-Auge mit Glitch & langsames Schließen
 - Beim Beenden oder Pausieren schließt sich das Auge langsam (0,75 s) statt abrupt abzufallen.
-- Bei einer Ablenkung (Rot) verwandelt sich die Pupille in ein rotes Ausrufezeichen (`!`) und das Auge zuckt und glitcht dezent.
+- Bei einer Ablenkung (Rot) verwandelt sich die Pupille in ein rotes Ausrufezeichen (!) und das Auge zuckt und glitcht dezent.
 
 ## v1.2.0 (2026-12-13) – Lebendige 60fps Augen-Animationen
 - Beim Starten einer Fokus-Session öffnet sich das Auge langsam aus dem Ruhezustand und blinzelt einmal kurz.
@@ -27,27 +32,28 @@ Alle Änderungen an **FocusWatcher** im Überblick:
 - Beim Pausieren oder Beenden schließt sich das Auge weich ins graue Ruhelid; im aktiven Fokus blinzelt es gelegentlich natürlich.
 
 ## v1.1.2 (2026-12-13) – Graues Auge im Ruhezustand
-- Auge oben in der Mitte sowie das System-Tray-Icon werden im inaktiven Zustand (`IDLE`/Pausiert) grau dargestellt und leuchten erst bei gestarteter Fokus-Session grün.
+- Auge oben in der Mitte sowie das System-Tray-Icon werden im inaktiven Zustand (IDLE/Pausiert) grau dargestellt und leuchten erst bei gestarteter Fokus-Session grün.
 
 ## v1.1.1 (2026-12-13) – 10-Sekunden Standard-Countdown
 - Standard-Countdown für automatisches Schließen bzw. Minimieren von 30 auf 10 Sekunden verkürzt (weiterhin in den Einstellungen anpassbar).
 
 ## v1.1.0 (2026-12-13) – Auto-Updater, In-App-Changelog & Screenshot-Beweis
-- GitHub Auto-Updater (`kusouu5-a11y/focuswatcher`): Prüft beim Start automatisch auf neue Releases, lädt `FocusWatcher-Windows.zip` herunter, ersetzt die App-Dateien und startet neu (API-Key & Einstellungen bleiben erhalten).
+- GitHub Auto-Updater (kusouu5-a11y/focuswatcher): Prüft beim Start automatisch auf neue Releases, lädt FocusWatcher-Windows.zip herunter, ersetzt die App-Dateien und startet neu (API-Key & Einstellungen bleiben erhalten).
 - Transparenter In-App-Changelog direkt über die Versions-Pille oben links sowie unter Einstellungen -> Updates.
 - Zweistufiges „Passt zum Ziel“: Statt Blind-Erlaubnis öffnet sich die Wahl zwischen KI-Screenshot-Beweis (einmaliges RAM-JPEG an Gemini 4 Hydrogen, nicht auf Platte gespeichert) und „Tab schließen“.
-- Discord (`Discord.exe`) und Spotify (`Spotify.exe`) werden standardmäßig ignoriert.
-- Browser-Tab-Erkennung repariert: Native UIA-Suche liest echte Tab-Anzahl und Adressleiste in Chrome/Edge aus, sodass wieder gezielt nur der aktive Tab (`Ctrl+W`) statt das ganze Fenster minimiert wird.
-- Edge-TTS Standardstimme auf `de-DE-KillianNeural` umgestellt, Standardlautstärke auf 30 % (inkl. Lautstärke-Slider), Sprechtempo auf 1,25× (`+25%`) und Schalter zum Ausschalten der Sprachausgabe.
+- Discord (Discord.exe) und Spotify (Spotify.exe) werden standardmäßig ignoriert.
+- Browser-Tab-Erkennung repariert: Native UIA-Suche liest echte Tab-Anzahl und Adressleiste in Chrome/Edge aus, sodass wieder gezielt nur der aktive Tab (Ctrl+W) statt das ganze Fenster minimiert wird.
+- Edge-TTS Standardstimme auf de-DE-KillianNeural umgestellt, Standardlautstärke auf 30 % (inkl. Lautstärke-Slider), Sprechtempo auf 1,25× (+25 %) und Schalter zum Ausschalten der Sprachausgabe.
 - Snooze-Funktion entfernt, um Ablenkungs-Schlupflöcher zu schließen.
 
 ## v1.0.1 (2026-12-13) – Gemini 4 Hydrogen, Impeccable Design & Zentrales Auge
-- Standardmodell auf Gemini 4 Hydrogen (`gemini-4-hydrogen`) mit niedrigem Thinking-Level (`thinkingLevel: low`) für schnelle Tab-Prüfung umgestellt.
-- Komplettes UI-Redesign nach Impeccable-Prinzipien: Warm-Obsidian-Farbpalette, `1px` Hairlines, Segmented Switcher (`Fokus` | `Einstellungen`), einheitlicher Telemetry-Strip und schlanke `4px` Countdown-Leiste.
-- Permanentes grünes Auge von oben links nach oben in die Mitte verschoben, Standardgröße auf `72 px` erhöht, Größe live per Slider (`44–120 px`) einstellbar und Aus-Schalter entfernt.
+- Standardmodell auf Gemini 4 Hydrogen (gemini-4-hydrogen) mit niedrigem Thinking-Level (thinkingLevel: low) für schnelle Tab-Prüfung umgestellt.
+- Komplettes UI-Redesign nach Impeccable-Prinzipien: Warm-Obsidian-Farbpalette, 1px Hairlines, Segmented Switcher (Fokus | Einstellungen), einheitlicher Telemetry-Strip und schlanke 4px Countdown-Leiste.
+- Permanentes grünes Auge von oben links nach oben in die Mitte verschoben, Standardgröße auf 72 px erhöht, Größe live per Slider (44–120 px) einstellbar und Aus-Schalter entfernt.
 
 ## v1.0.0 (2026-12-13) – Erstveröffentlichung FocusWatcher
 - Zielbasierte Echtzeit-Überwachung aktiver Windows-Fenster und Browser-Tabs (ohne Chrome-Erweiterung und ohne laufende Screenshots).
 - Reine Cloud-KI-Bewertung ohne starren Offline-Keyword-Fallback; konkrete deutsche Warnansagen via Edge-TTS.
 - 6-Sekunden Tab-Wechsel-Puffer, Session-Cache und 30-Sekunden Auto-Close-Countdown mit Letzter-Tab-Schutz und Editor-Minimierung (Word, VS Code).
-- Verpackt als portable Windows-`.exe` mit System-Tray, Live-Statistik und Kollegen-ZIP.
+- Verpackt als portable Windows-.exe mit System-Tray, Live-Statistik und Kollegen-ZIP.
+

@@ -19,6 +19,7 @@ from focuswatcher.ui.changelog_dialog import ChangelogDialog
 from focuswatcher.ui.countdown_overlay import CountdownOverlay
 from focuswatcher.ui.eye_overlay import EyeOverlayWindow
 from focuswatcher.ui.main_window import MainWindow
+from focuswatcher.ui.phone_ban_overlay import PhoneBanOverlay, paint_phone_ban_frame
 from focuswatcher.ui.resources import create_app_icon, paint_eye_badge, paint_eye_glitched, render_eye_pixmap
 from focuswatcher.ui.theme import BG_CANVAS
 
@@ -53,11 +54,15 @@ def _run_smoke_test() -> int:
         cfg.eye_size, cfg.eye_x, cfg.eye_y, show_checking_yellow=cfg.show_checking_yellow
     )
     countdown = CountdownOverlay()
-    window = MainWindow(cfg, monitor, eye, countdown, show_eye=False, check_updates_on_start=False)
+    phone_overlay = PhoneBanOverlay()
+    window = MainWindow(
+        cfg, monitor, eye, countdown, phone_overlay=phone_overlay, show_eye=False, check_updates_on_start=False
+    )
     window.close()
     monitor.shutdown()
     eye.close()
     countdown.close()
+    phone_overlay.close()
     app.quit()
     return 0
 
@@ -75,7 +80,10 @@ def _render_preview(out_dir: str) -> int:
         cfg.eye_size, cfg.eye_x, cfg.eye_y, show_checking_yellow=cfg.show_checking_yellow
     )
     countdown = CountdownOverlay()
-    window = MainWindow(cfg, monitor, eye, countdown, show_eye=False, check_updates_on_start=False)
+    phone_overlay = PhoneBanOverlay()
+    window = MainWindow(
+        cfg, monitor, eye, countdown, phone_overlay=phone_overlay, show_eye=False, check_updates_on_start=False
+    )
 
     window._goal_input.setText("Mathe lernen")
     window._on_state_changed("FOCUSED", "Passt zum Ziel: Lineare Algebra Skript")
@@ -166,9 +174,19 @@ def _render_preview(out_dir: str) -> int:
         anim_painter.end()
     anim_sheet.save(str(target_dir / "eye_animations.png"))
 
+    phone_pix = QPixmap(800, 450)
+    phone_pix.fill(QColor(BG_CANVAS))
+    phone_painter = QPainter(phone_pix)
+    try:
+        paint_phone_ban_frame(phone_painter, QRectF(0, 0, 800, 450), t=1.25, overlay_alpha=1.0, overlay_scale=1.0)
+    finally:
+        phone_painter.end()
+    phone_pix.save(str(target_dir / "phone_ban_overlay.png"))
+
     monitor.shutdown()
     eye.close()
     countdown.close()
+    phone_overlay.close()
     window.close()
     app.quit()
     return 0
@@ -210,7 +228,16 @@ def main(argv: list[str] | None = None) -> int:
         show_checking_yellow=config.show_checking_yellow,
     )
     countdown_overlay = CountdownOverlay()
-    window = MainWindow(config, monitor, eye_overlay, countdown_overlay, show_eye=True, check_updates_on_start=True)
+    phone_overlay = PhoneBanOverlay()
+    window = MainWindow(
+        config,
+        monitor,
+        eye_overlay,
+        countdown_overlay,
+        phone_overlay=phone_overlay,
+        show_eye=True,
+        check_updates_on_start=True,
+    )
     window.show()
 
     def _cleanup() -> None:

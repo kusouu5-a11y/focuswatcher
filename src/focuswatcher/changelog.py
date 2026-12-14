@@ -17,6 +17,16 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.3.0",
+        date="2026-12-14",
+        title="Handy-weg Vollbild-Animation bei Inaktivität",
+        changes=(
+            "Neue Vollbild-Animation ohne Text (Clean-Stil: großes durchgestrichenes Handy-Symbol), die nach 3 Minuten ohne Maus-/Tastaturaktivität sanft eingeblendet wird und bei Bewegung sofort wieder ausblendet.",
+            "Intelligenter Video-Schutz über Windows-Audio-Erkennung (WASAPI): Laufende Lernvideos (z. B. Browser, VLC) pausieren den Inaktivitäts-Timer inklusive Nachlaufzeit; Spotify und Discord werden bewusst ignoriert, damit Musik die Erinnerung nicht blockiert.",
+            "Unter Einstellungen -> Handy-Erinnerung ein-/ausschaltbar, Zeit frei anpassbar (1–15 Minuten) und direkt per „Animation testen“ vorschau-bar.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.2.5",
         date="2026-12-13",
         title="Auto-Updater 100%-Absturz behoben",

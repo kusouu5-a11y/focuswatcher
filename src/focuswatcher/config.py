@@ -74,6 +74,8 @@ class AppConfig:
     eye_x: int = -1
     eye_y: int = 12
     show_checking_yellow: bool = True
+    phone_reminder_enabled: bool = True
+    phone_reminder_minutes: int = 3
     last_goal: str = ""
     auto_check_updates: bool = True
     auto_install_updates: bool = True
@@ -139,6 +141,8 @@ class AppConfig:
             eye_x=eye_x,
             eye_y=eye_y,
             show_checking_yellow=bool(raw.get("show_checking_yellow", defaults.show_checking_yellow)),
+            phone_reminder_enabled=bool(raw.get("phone_reminder_enabled", defaults.phone_reminder_enabled)),
+            phone_reminder_minutes=max(1, min(15, int(raw.get("phone_reminder_minutes", defaults.phone_reminder_minutes)))),
             last_goal=str(raw.get("last_goal", defaults.last_goal)),
             auto_check_updates=bool(raw.get("auto_check_updates", defaults.auto_check_updates)),
             auto_install_updates=bool(raw.get("auto_install_updates", defaults.auto_install_updates)),
