@@ -28,7 +28,7 @@ from focuswatcher.ai_judge import (  # noqa: E402
     parse_judge_json,
 )
 from focuswatcher.changelog import CHANGELOG_ENTRIES, format_changelog_markdown  # noqa: E402
-from focuswatcher.config import AppConfig  # noqa: E402
+from focuswatcher.config import AppConfig, CURRENT_CONFIG_VERSION  # noqa: E402
 from focuswatcher.goal_memory import GoalMemory  # noqa: E402
 from focuswatcher.idle_detector import IdlePhoneWatcher  # noqa: E402
 from focuswatcher.monitor import FocusMonitor  # noqa: E402
@@ -570,11 +570,12 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.6.0")
+        self.assertEqual(APP_VERSION, "1.6.1")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.6.0")
+        self.assertEqual(versions[0], "1.6.1")
+        self.assertIn("1.6.0", versions)
         self.assertIn("1.5.0", versions)
         self.assertIn("1.4.0", versions)
         self.assertIn("1.3.0", versions)
@@ -912,7 +913,10 @@ class FocusWatcherTests(unittest.TestCase):
             self.assertEqual(loaded.phone_reminder_minutes, 4)
 
             # Clamps out-of-range values safely.
-            cfg_path.write_text('{"phone_reminder_minutes": 99}', encoding="utf-8")
+            cfg_path.write_text(
+                json.dumps({"config_version": CURRENT_CONFIG_VERSION, "phone_reminder_minutes": 99}),
+                encoding="utf-8",
+            )
             clamped = AppConfig.load(cfg_path)
             self.assertTrue(clamped.phone_reminder_enabled)
             self.assertEqual(clamped.phone_reminder_minutes, 15)

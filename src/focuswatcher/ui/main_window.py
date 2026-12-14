@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QStringListModel, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QStringListModel, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -145,6 +145,16 @@ class _UpdateDownloadThread(QThread):
             self.finished_payload.emit(str(payload_dir))
         except Exception as exc:
             self.failed.emit(str(exc))
+
+
+class _IgnoreWheelFilter(QObject):
+    """Ignores wheel events on settings inputs so scrolling the page never mutates values."""
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Wheel:
+            event.ignore()
+            return True
+        return super().eventFilter(obj, event)
 
 
 class MainWindow(QMainWindow):
@@ -785,6 +795,12 @@ class MainWindow(QMainWindow):
 
         save_row = QHBoxLayout()
         save_row.setSpacing(12)
+        self._reset_settings_btn = QPushButton("Auf Standard zurücksetzen")
+        self._reset_settings_btn.setToolTip(
+            "Setzt alle Einstellungen außer deinem KI API-Key auf die Standardwerte zurück"
+        )
+        self._reset_settings_btn.clicked.connect(self._on_reset_settings)
+        save_row.addWidget(self._reset_settings_btn)
         self._save_feedback_lbl = QLabel("")
         self._save_feedback_lbl.setStyleSheet(
             f"color: {ACCENT_EMERALD}; font-size: 12.5px; font-weight: 600;"
@@ -798,6 +814,11 @@ class MainWindow(QMainWindow):
         layout.addLayout(save_row)
 
         self._on_provider_changed()
+        self._settings_wheel_filter = _IgnoreWheelFilter(container)
+        for widget_cls in (QAbstractSpinBox, QComboBox, QSlider):
+            for ctrl in container.findChildren(widget_cls):
+                ctrl.setFocusPolicy(Qt.StrongFocus)
+                ctrl.installEventFilter(self._settings_wheel_filter)
         scroll.setWidget(container)
         return scroll
 
@@ -1037,6 +1058,31 @@ class MainWindow(QMainWindow):
             protected_editors=protected,
         )
 
+    def _apply_config_to_form(self, cfg: AppConfig) -> None:
+        self._provider_combo.setCurrentIndex(0 if cfg.provider != "openai_compatible" else 1)
+        self._on_provider_changed()
+        self._api_key_edit.setText(cfg.api_key)
+        self._model_edit.setText(cfg.model)
+        self._base_url_edit.setText(cfg.base_url)
+        self._voice_enabled_check.setChecked(cfg.voice_enabled)
+        self._on_voice_enabled_toggled(cfg.voice_enabled)
+        self._voice_combo.setCurrentIndex(max(0, self._voice_combo.findData(cfg.voice)))
+        self._volume_slider.setValue(max(5, min(100, cfg.voice_volume)))
+        self._debounce_spin.setValue(cfg.debounce_seconds)
+        self._countdown_spin.setValue(cfg.countdown_seconds)
+        self._eye_size_slider.setValue(max(44, min(120, cfg.eye_size)))
+        self._show_yellow_check.setChecked(cfg.show_checking_yellow)
+        self._phone_reminder_check.setChecked(cfg.phone_reminder_enabled)
+        self._on_phone_reminder_toggled(cfg.phone_reminder_enabled)
+        self._phone_minutes_spin.setValue(max(1, min(15, cfg.phone_reminder_minutes)))
+        self._allowed_edit.setPlainText("\n".join(cfg.always_allowed_apps))
+        self._protected_edit.setPlainText("\n".join(cfg.protected_editors))
+        self._auto_update_check.setChecked(cfg.auto_check_updates)
+        self._on_auto_update_toggled(cfg.auto_check_updates)
+        self._auto_install_check.setChecked(cfg.auto_install_updates)
+        if not self.monitor.is_running:
+            self._goal_input.setText(cfg.last_goal)
+
     def _on_save_settings(self) -> None:
         self.config = self._collect_config_from_form()
         self.config.save()
@@ -1049,6 +1095,42 @@ class MainWindow(QMainWindow):
         self._save_feedback_seq += 1
         seq = self._save_feedback_seq
         self._save_feedback_lbl.setText("✓ Einstellungen gespeichert")
+        QTimer.singleShot(
+            3500,
+            lambda: self._save_feedback_lbl.setText("") if self._save_feedback_seq == seq else None,
+        )
+
+    def _on_reset_settings(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Einstellungen zurücksetzen",
+            "Alle Einstellungen auf Standardwerte zurücksetzen?\n\n"
+            "Dein gespeicherter KI API-Key bleibt erhalten.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer == QMessageBox.Yes:
+            self.reset_settings_to_defaults()
+
+    def reset_settings_to_defaults(self) -> None:
+        """Reset all settings to defaults while preserving only the user's API key."""
+        preserved_key = self._api_key_edit.text().strip() or self.config.api_key
+        fresh = AppConfig(api_key=preserved_key).reset_keeping_api_key()
+        if self.monitor.is_running:
+            fresh.last_goal = self._goal_input.text().strip()
+        self.config = fresh
+        self._apply_config_to_form(fresh)
+        self.eye_overlay.set_eye_size(fresh.eye_size)
+        self.eye_overlay.reset_top_center()
+        self.eye_overlay.set_show_checking_yellow(fresh.show_checking_yellow)
+        self.config.save()
+        self.monitor.update_config(self.config)
+        self._refresh_header_subtitle()
+        self._refresh_api_banner()
+        self._on_log_entry("info", "Einstellungen auf Standard zurückgesetzt (API-Key behalten).")
+        self._save_feedback_seq += 1
+        seq = self._save_feedback_seq
+        self._save_feedback_lbl.setText("✓ Auf Standard zurückgesetzt (API-Key behalten)")
         QTimer.singleShot(
             3500,
             lambda: self._save_feedback_lbl.setText("") if self._save_feedback_seq == seq else None,

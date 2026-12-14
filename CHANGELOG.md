@@ -2,6 +2,11 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.6.1 (2026-12-14) – Einstellungs-Scrollschutz & Standard-Reset
+- Scrollschutz in den Einstellungen: Das Mausrad verstellt beim Durchscrollen keine Sekunden-, Minuten-, Lautstärke-, Größen- oder Dropdown-Felder mehr, sondern scrollt sauber die Einstellungsseite.
+- Button „Auf Standard zurücksetzen“ in den Einstellungen: Setzt nach Bestätigung alle Einstellungen sowie die Augen-Position auf die Standardwerte zurück – der gespeicherte KI API-Key bleibt erhalten.
+- Einmaliger Update-Reset (Config v5): Beim ersten Start nach dem Update werden einmalig alle übrigen Einstellungen sauber auf Standard zurückgesetzt, während dein API-Key geschützt erhalten bleibt.
+
 ## v1.6.0 (2026-12-14) – 6 interaktive Augen-Easter-Eggs
 - 10× Klick-Abpraller (IDLE): Klickt man im Ruhezustand 10× auf das Auge, streckt es einen Cartoon-Arm samt riesiger Pistole (oben rechts) aus und feuert eine große Patrone – der Schuss prallt am Bildschirm-Glas ab, das Auge guckt kurz erschrocken/verwirrt, geht per Eigen-Treffer K.O. (×-Pupille + Sterne), schließt sich und beendet FocusWatcher.
 - Maus-Verfolgung (Eye Tracking): Im aktiven Fokus folgt die grüne Pupille neugierig dem Mauszeiger in Augennähe.

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 GITHUB_REPO = "kusouu5-a11y/focuswatcher"
+CURRENT_CONFIG_VERSION = 5
 
 _DPAPI_PREFIX = "dpapi:"
 _CRYPTPROTECT_UI_FORBIDDEN = 0x01
@@ -229,9 +230,13 @@ class AppConfig:
     last_goal: str = ""
     auto_check_updates: bool = True
     auto_install_updates: bool = True
-    config_version: int = 4
+    config_version: int = CURRENT_CONFIG_VERSION
     always_allowed_apps: list[str] = field(default_factory=lambda: list(DEFAULT_ALLOWED_APPS))
     protected_editors: list[str] = field(default_factory=lambda: list(DEFAULT_PROTECTED_EDITORS))
+
+    def reset_keeping_api_key(self) -> "AppConfig":
+        """Return fresh default settings while preserving only the stored API key."""
+        return AppConfig(api_key=self.api_key)
 
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "AppConfig":
@@ -247,19 +252,21 @@ class AppConfig:
             return cls()
 
         defaults = cls()
+        raw_version = int(raw.get("config_version", 1))
+        raw_api_key = str(raw.get("api_key", defaults.api_key))
+        plain_api_key = unprotect_api_key(raw_api_key)
+
+        if raw_version < CURRENT_CONFIG_VERSION:
+            cfg = cls(api_key=plain_api_key)
+            try:
+                cfg.save(target)
+            except OSError:
+                pass
+            return cfg
+
         raw_allowed = raw.get("always_allowed_apps")
         allowed = [str(x) for x in raw_allowed] if isinstance(raw_allowed, list) else list(DEFAULT_ALLOWED_APPS)
-        raw_version = int(raw.get("config_version", 1))
         countdown_val = max(5, min(300, int(raw.get("countdown_seconds", defaults.countdown_seconds))))
-        if raw_version < 2:
-            existing_lower = {item.lower() for item in allowed}
-            for extra in ("Discord.exe", "Spotify.exe"):
-                if extra.lower() not in existing_lower:
-                    allowed.append(extra)
-                    existing_lower.add(extra.lower())
-        if raw_version < 3 and countdown_val == 30:
-            countdown_val = defaults.countdown_seconds
-
         protected = raw.get("protected_editors")
         provider = str(raw.get("provider", defaults.provider))
         model = str(raw.get("model", defaults.model))
@@ -269,22 +276,9 @@ class AppConfig:
         raw_rate = str(raw.get("voice_rate", defaults.voice_rate)).strip()
         voice_rate = raw_rate or defaults.voice_rate
 
-        if raw_version < 4:
-            if provider == "gemini" and model == "gemini-2.5-flash":
-                model = defaults.model
-            if eye_x == 14 and eye_y == 14:
-                eye_x = -1
-                eye_y = 12
-            if voice in ("de-DE-KatjaNeural", "de-DE-SeraphinaMultilingualNeural"):
-                voice = defaults.voice
-            if not raw_rate or raw_rate == "+50%":
-                voice_rate = defaults.voice_rate
+        config_version = max(raw_version, CURRENT_CONFIG_VERSION)
 
-        config_version = max(raw_version, 4)
-
-        raw_api_key = str(raw.get("api_key", defaults.api_key))
         needs_key_migration = bool(raw_api_key.strip()) and not raw_api_key.strip().startswith(_DPAPI_PREFIX)
-        plain_api_key = unprotect_api_key(raw_api_key)
 
         cfg = cls(
             provider=provider,

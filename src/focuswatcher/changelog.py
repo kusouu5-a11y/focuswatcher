@@ -17,6 +17,16 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.6.1",
+        date="2026-12-14",
+        title="Einstellungs-Scrollschutz & Standard-Reset",
+        changes=(
+            "Scrollschutz in den Einstellungen: Das Mausrad verstellt beim Durchscrollen keine Sekunden-, Minuten-, Lautstärke-, Größen- oder Dropdown-Felder mehr, sondern scrollt sauber die Einstellungsseite.",
+            "Button „Auf Standard zurücksetzen“ in den Einstellungen: Setzt nach Bestätigung alle Einstellungen sowie die Augen-Position auf die Standardwerte zurück – der gespeicherte KI API-Key bleibt erhalten.",
+            "Einmaliger Update-Reset (Config v5): Beim ersten Start nach dem Update werden einmalig alle übrigen Einstellungen sauber auf Standard zurückgesetzt, während dein API-Key geschützt erhalten bleibt.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.6.0",
         date="2026-12-14",
         title="6 interaktive Augen-Easter-Eggs",

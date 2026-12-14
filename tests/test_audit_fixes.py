@@ -19,8 +19,8 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent, QPainter, QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent, QPainter, QPixmap, QWheelEvent
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -46,7 +46,7 @@ from focuswatcher.ui.ricochet_overlay import (  # noqa: E402
     paint_ricochet_frame,
 )
 from focuswatcher.ui.history_dialog import HistoryDialog  # noqa: E402
-from focuswatcher.ui.main_window import _UpdateDownloadThread  # noqa: E402
+from focuswatcher.ui.main_window import MainWindow, _UpdateDownloadThread  # noqa: E402
 from focuswatcher.ui.memory_dialog import GoalMemoryDialog  # noqa: E402
 from focuswatcher.updater import (  # noqa: E402
     MAX_UPDATE_FILES,
@@ -362,15 +362,78 @@ class AuditFixesTests(unittest.TestCase):
             self.assertTrue(migrated_disk["api_key"].startswith("dpapi:"))
             self.assertNotIn("plaintext-key-99", migrated_disk["api_key"])
 
-    def test_config_migration_preserves_explicit_user_choices_at_v4(self) -> None:
+    def test_config_migration_resets_v4_once_keeping_api_key_and_preserves_v5(self) -> None:
+        defaults = AppConfig()
+        # Direct helper preserves only api_key
+        custom = AppConfig(
+            provider="openai_compatible",
+            api_key="keep-helper-key",
+            model="gpt-4o-mini",
+            countdown_seconds=99,
+            debounce_seconds=45,
+            voice_enabled=False,
+            last_goal="Irgendwas",
+        )
+        reset = custom.reset_keeping_api_key()
+        self.assertEqual(reset.api_key, "keep-helper-key")
+        self.assertEqual(reset.provider, defaults.provider)
+        self.assertEqual(reset.model, defaults.model)
+        self.assertEqual(reset.countdown_seconds, defaults.countdown_seconds)
+        self.assertEqual(reset.debounce_seconds, defaults.debounce_seconds)
+        self.assertTrue(reset.voice_enabled)
+        self.assertEqual(reset.last_goal, "")
+        self.assertEqual(reset.config_version, 5)
+
         with tempfile.TemporaryDirectory() as tmp:
-            cfg_path = Path(tmp) / "v4_config.json"
-            cfg_path.write_text(
+            # v4 config triggers one-time reset to v5 defaults, keeping ONLY api_key
+            v4_path = Path(tmp) / "v4_config.json"
+            v4_path.write_text(
                 json.dumps(
                     {
                         "config_version": 4,
+                        "provider": "openai_compatible",
+                        "model": "gpt-4o-mini",
+                        "voice": "de-DE-KatjaNeural",
+                        "voice_volume": 95,
+                        "debounce_seconds": 42,
+                        "countdown_seconds": 99,
+                        "phone_reminder_minutes": 12,
+                        "eye_size": 110,
+                        "eye_x": 14,
+                        "eye_y": 14,
+                        "show_checking_yellow": False,
+                        "last_goal": "Alt-Ziel",
+                        "api_key": "keep-this-key",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            migrated = AppConfig.load(v4_path)
+            self.assertEqual(migrated.config_version, 5)
+            self.assertEqual(migrated.api_key, "keep-this-key")
+            self.assertEqual(migrated.provider, defaults.provider)
+            self.assertEqual(migrated.model, defaults.model)
+            self.assertEqual(migrated.voice, defaults.voice)
+            self.assertEqual(migrated.voice_volume, defaults.voice_volume)
+            self.assertEqual(migrated.debounce_seconds, defaults.debounce_seconds)
+            self.assertEqual(migrated.countdown_seconds, defaults.countdown_seconds)
+            self.assertEqual(migrated.phone_reminder_minutes, defaults.phone_reminder_minutes)
+            self.assertEqual(migrated.eye_size, defaults.eye_size)
+            self.assertEqual(migrated.eye_x, defaults.eye_x)
+            self.assertEqual(migrated.eye_y, defaults.eye_y)
+            self.assertEqual(migrated.show_checking_yellow, defaults.show_checking_yellow)
+            self.assertEqual(migrated.last_goal, defaults.last_goal)
+            persisted = json.loads(v4_path.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["config_version"], 5)
+
+            # v5 config preserves explicit user choices across reloads
+            v5_path = Path(tmp) / "v5_config.json"
+            v5_path.write_text(
+                json.dumps(
+                    {
+                        "config_version": 5,
                         "provider": "gemini",
-                        "model": "gemini-2.5-flash",
+                        "model": "gemini-3.5-flash-lite",
                         "voice": "de-DE-KatjaNeural",
                         "voice_rate": "+50%",
                         "countdown_seconds": 30,
@@ -382,9 +445,9 @@ class AuditFixesTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            loaded = AppConfig.load(cfg_path)
-            self.assertEqual(loaded.config_version, 4)
-            self.assertEqual(loaded.model, "gemini-2.5-flash")
+            loaded = AppConfig.load(v5_path)
+            self.assertEqual(loaded.config_version, 5)
+            self.assertEqual(loaded.model, "gemini-3.5-flash-lite")
             self.assertEqual(loaded.voice, "de-DE-KatjaNeural")
             self.assertEqual(loaded.voice_rate, "+50%")
             self.assertEqual(loaded.countdown_seconds, 30)
@@ -1286,6 +1349,141 @@ class AuditFixesTests(unittest.TestCase):
             mon._start_warning(_make_snap(), JudgeResult(False, "YouTube", "Ablenkung", "Weg."))
             self.assertEqual(mon._streak_seconds, 0)
             mon.shutdown()
+
+    def test_settings_controls_ignore_wheel_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AppConfig(api_key="test-key", debounce_seconds=6, countdown_seconds=10, phone_reminder_minutes=3)
+            cfg.save = lambda path=Path(tmp) / "cfg.json": None  # type: ignore[method-assign]
+            mon = FocusMonitor(
+                cfg,
+                tts_engine=_DummyTTS(),  # type: ignore[arg-type]
+                goal_memory=GoalMemory(path=None),
+                session_history=SessionHistory(path=None),
+            )
+            eye = EyeOverlayWindow()
+            countdown = CountdownOverlay()
+            win = MainWindow(
+                cfg,
+                mon,
+                eye,
+                countdown,
+                show_eye=False,
+                check_updates_on_start=False,
+            )
+            try:
+                win.switch_tab(1)
+                controls_and_getters = [
+                    (win._debounce_spin, win._debounce_spin.value),
+                    (win._countdown_spin, win._countdown_spin.value),
+                    (win._phone_minutes_spin, win._phone_minutes_spin.value),
+                    (win._volume_slider, win._volume_slider.value),
+                    (win._eye_size_slider, win._eye_size_slider.value),
+                    (win._provider_combo, win._provider_combo.currentIndex),
+                    (win._voice_combo, win._voice_combo.currentIndex),
+                ]
+                for ctrl, getter in controls_and_getters:
+                    before = getter()
+                    for delta_y in (120, -120):
+                        ev = QWheelEvent(
+                            QPointF(5, 5),
+                            QPointF(5, 5),
+                            QPoint(0, 0),
+                            QPoint(0, delta_y),
+                            Qt.NoButton,
+                            Qt.NoModifier,
+                            Qt.NoScrollPhase,
+                            False,
+                        )
+                        QApplication.sendEvent(ctrl, ev)
+                        self.assertFalse(ev.isAccepted(), f"{type(ctrl).__name__} accepted wheel event")
+                        self.assertEqual(getter(), before, f"{type(ctrl).__name__} mutated on wheel")
+            finally:
+                win.close()
+                eye.close()
+                countdown.close()
+                mon.shutdown()
+
+    def test_settings_reset_button_preserves_api_key(self) -> None:
+        defaults = AppConfig()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_cfg_path = Path(tmp) / "cfg.json"
+            with patch("focuswatcher.config.get_default_config_path", return_value=tmp_cfg_path):
+                cfg = AppConfig(api_key="my-preserved-gemini-key")
+                mon = FocusMonitor(
+                    cfg,
+                    tts_engine=_DummyTTS(),  # type: ignore[arg-type]
+                    goal_memory=GoalMemory(path=None),
+                    session_history=SessionHistory(path=None),
+                )
+                eye = EyeOverlayWindow()
+                countdown = CountdownOverlay()
+                win = MainWindow(
+                    cfg,
+                    mon,
+                    eye,
+                    countdown,
+                    show_eye=False,
+                    check_updates_on_start=False,
+                )
+                try:
+                    win.switch_tab(1)
+                    win._api_key_edit.setText("my-preserved-gemini-key")
+                    win._provider_combo.setCurrentIndex(1)
+                    win._model_edit.setText("gpt-4o-mini")
+                    win._base_url_edit.setText("https://custom.example.com/v1")
+                    win._voice_enabled_check.setChecked(False)
+                    win._voice_combo.setCurrentIndex(2)
+                    win._volume_slider.setValue(90)
+                    win._debounce_spin.setValue(33)
+                    win._countdown_spin.setValue(99)
+                    win._eye_size_slider.setValue(110)
+                    win._show_yellow_check.setChecked(False)
+                    win._phone_reminder_check.setChecked(False)
+                    win._phone_minutes_spin.setValue(12)
+                    win._allowed_edit.setPlainText("custom.exe")
+                    win._protected_edit.setPlainText("vim.exe")
+                    win._auto_update_check.setChecked(False)
+                    win._auto_install_check.setChecked(False)
+                    win._goal_input.setText("Temp Goal")
+
+                    # Cancelling confirmation leaves settings untouched
+                    with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+                        win._on_reset_settings()
+                    self.assertEqual(win._countdown_spin.value(), 99)
+
+                    # Confirming resets every field except API key and persists
+                    with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+                        win._on_reset_settings()
+
+                    self.assertEqual(win._api_key_edit.text(), "my-preserved-gemini-key")
+                    self.assertEqual(win._provider_combo.currentData(), defaults.provider)
+                    self.assertEqual(win._model_edit.text(), defaults.model)
+                    self.assertEqual(win._base_url_edit.text(), defaults.base_url)
+                    self.assertEqual(win._voice_enabled_check.isChecked(), defaults.voice_enabled)
+                    self.assertEqual(win._voice_combo.currentData(), defaults.voice)
+                    self.assertEqual(win._volume_slider.value(), defaults.voice_volume)
+                    self.assertEqual(win._debounce_spin.value(), defaults.debounce_seconds)
+                    self.assertEqual(win._countdown_spin.value(), defaults.countdown_seconds)
+                    self.assertEqual(win._eye_size_slider.value(), defaults.eye_size)
+                    self.assertEqual(win._show_yellow_check.isChecked(), defaults.show_checking_yellow)
+                    self.assertEqual(win._phone_reminder_check.isChecked(), defaults.phone_reminder_enabled)
+                    self.assertEqual(win._phone_minutes_spin.value(), defaults.phone_reminder_minutes)
+                    self.assertEqual(win._allowed_edit.toPlainText().splitlines(), defaults.always_allowed_apps)
+                    self.assertEqual(win._protected_edit.toPlainText().splitlines(), defaults.protected_editors)
+                    self.assertEqual(win._auto_update_check.isChecked(), defaults.auto_check_updates)
+                    self.assertEqual(win._auto_install_check.isChecked(), defaults.auto_install_updates)
+                    self.assertEqual(win._goal_input.text(), defaults.last_goal)
+
+                    reloaded = AppConfig.load(tmp_cfg_path)
+                    self.assertEqual(reloaded.api_key, "my-preserved-gemini-key")
+                    self.assertEqual(reloaded.countdown_seconds, defaults.countdown_seconds)
+                    self.assertEqual(reloaded.model, defaults.model)
+                    self.assertEqual(reloaded.config_version, 5)
+                finally:
+                    win.close()
+                    eye.close()
+                    countdown.close()
+                    mon.shutdown()
 
 
 if __name__ == "__main__":
