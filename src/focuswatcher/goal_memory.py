@@ -42,6 +42,41 @@ MIXED_CONTENT_DOMAINS: set[str] = {
     "discord.com",
 }
 
+MIXED_CONTENT_APPS: set[str] = {
+    "antigravity.exe",
+    "cursor.exe",
+    "windsurf.exe",
+    "code.exe",
+    "code - insiders.exe",
+    "notion.exe",
+    "chatgpt.exe",
+    "claude.exe",
+    "obsidian.exe",
+    "onenote.exe",
+    "winword.exe",
+    "excel.exe",
+    "powerpnt.exe",
+    "acrobat.exe",
+    "acrord32.exe",
+    "sumatrapdf.exe",
+    "foxitpdfreader.exe",
+    "vlc.exe",
+    "windowsterminal.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "cmd.exe",
+    "slack.exe",
+    "teams.exe",
+    "ms-teams.exe",
+    "telegram.exe",
+    "whatsapp.exe",
+    "outlook.exe",
+    "olk.exe",
+    "thunderbird.exe",
+    "figma.exe",
+    "discord.exe",
+}
+
 DISTRACTION_PATH_PREFIXES: set[str] = {
     "youtube.com/shorts",
     "youtube.com/feed",
@@ -99,6 +134,7 @@ def resolve_cache_key(
     snapshot: WindowSnapshot,
     requested_scope: str,
     protected_editors: Iterable[str] = (),
+    on_task: bool = False,
 ) -> tuple[str, str]:
     """Validate and resolve a safe persistent cache (scope, key) pair for a snapshot."""
     scope = (requested_scope or "exact").strip().lower()
@@ -109,7 +145,13 @@ def resolve_cache_key(
     proc = (snapshot.process_name or "").strip().lower()
 
     if scope == "app":
-        if not snapshot.is_browser and proc and proc not in protected_lower:
+        if (
+            not on_task
+            and not snapshot.is_browser
+            and proc
+            and proc not in protected_lower
+            and proc not in MIXED_CONTENT_APPS
+        ):
             return "app", f"app:{proc}"
         scope = "exact"
 
@@ -297,7 +339,7 @@ class GoalMemory:
                 candidates.append(("domain", f"domain:{host}"))
         else:
             proc = (snapshot.process_name or "").strip().lower()
-            if proc and proc not in protected_lower:
+            if proc and proc not in protected_lower and proc not in MIXED_CONTENT_APPS:
                 candidates.append(("app", f"app:{proc}"))
 
         for scope, key in candidates:
@@ -305,6 +347,8 @@ class GoalMemory:
             if entry is None:
                 continue
             on_task = bool(entry.get("on_task", False))
+            if scope == "app" and on_task:
+                continue
             voice_msg = "" if on_task else str(entry.get("voice_message", ""))
             result = JudgeResult(
                 on_task=on_task,
@@ -327,7 +371,12 @@ class GoalMemory:
         """Store a verdict for future sessions under its safe resolved cache scope."""
         norm_goal = normalize_goal(goal)
         requested = scope_override if scope_override is not None else result.cache_scope
-        effective_scope, key = resolve_cache_key(snapshot, requested, protected_editors)
+        effective_scope, key = resolve_cache_key(
+            snapshot,
+            requested,
+            protected_editors,
+            on_task=bool(result.on_task),
+        )
 
         entries = self._goals.setdefault(norm_goal, {})
         entries[key] = {

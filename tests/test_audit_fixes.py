@@ -1485,6 +1485,138 @@ class AuditFixesTests(unittest.TestCase):
                     countdown.close()
                     mon.shutdown()
 
+    def test_goal_memory_caches_antigravity_and_on_task_apps_by_program_plus_title(self) -> None:
+        cfg = AppConfig()
+        self.assertIn("Antigravity.exe", cfg.protected_editors)
+        self.assertIn("Cursor.exe", cfg.protected_editors)
+        self.assertIn("Windsurf.exe", cfg.protected_editors)
+
+        mem = GoalMemory(path=None)
+        goal = "Wirtschaftsinformatik lernen"
+
+        # 1) Antigravity with cache_scope="app" and on_task=False MUST resolve to exact (program+title)
+        ag_distract = WindowSnapshot(
+            hwnd=10,
+            pid=100,
+            process_name="Antigravity.exe",
+            window_title="FocusWatcher Windows App ...",
+            url="",
+            is_browser=False,
+            tab_count=None,
+            fingerprint=build_fingerprint("Antigravity.exe", "FocusWatcher Windows App ...", "", False),
+        )
+        ag_study = WindowSnapshot(
+            hwnd=10,
+            pid=100,
+            process_name="Antigravity.exe",
+            window_title="Wirtschaftsinformatik Übung - Antigravity",
+            url="",
+            is_browser=False,
+            tab_count=None,
+            fingerprint=build_fingerprint(
+                "Antigravity.exe", "Wirtschaftsinformatik Übung - Antigravity", "", False
+            ),
+        )
+        stored_ag = mem.remember(
+            goal,
+            ag_distract,
+            JudgeResult(False, "FocusWatcher-Projekt", "Anderes Projekt.", "Schließ Antigravity.", cache_scope="app"),
+            protected_editors=cfg.protected_editors,
+        )
+        self.assertEqual(stored_ag.scope, "exact")
+        self.assertEqual(stored_ag.key, "exact:antigravity.exe|title:focuswatcher windows app ...")
+        self.assertIsNotNone(mem.lookup(goal, ag_distract, cfg.protected_editors))
+        self.assertIsNone(mem.lookup(goal, ag_study, cfg.protected_editors))
+
+        # 2) Arbitrary unlisted desktop app with on_task=True is forced to exact (never whole-app allowlisted)
+        tool_study = WindowSnapshot(
+            hwnd=11,
+            pid=101,
+            process_name="CustomTool.exe",
+            window_title="BWL Skript.pdf",
+            url="",
+            is_browser=False,
+            tab_count=None,
+            fingerprint=build_fingerprint("CustomTool.exe", "BWL Skript.pdf", "", False),
+        )
+        tool_other = WindowSnapshot(
+            hwnd=11,
+            pid=101,
+            process_name="CustomTool.exe",
+            window_title="Gaming Guide.pdf",
+            url="",
+            is_browser=False,
+            tab_count=None,
+            fingerprint=build_fingerprint("CustomTool.exe", "Gaming Guide.pdf", "", False),
+        )
+        stored_tool = mem.remember(
+            goal,
+            tool_study,
+            JudgeResult(True, "BWL-Skript", "Passt zum Ziel.", "", cache_scope="app"),
+            protected_editors=cfg.protected_editors,
+        )
+        self.assertEqual(stored_tool.scope, "exact")
+        self.assertEqual(stored_tool.key, "exact:customtool.exe|title:bwl skript.pdf")
+        self.assertIsNotNone(mem.lookup(goal, tool_study, cfg.protected_editors))
+        self.assertIsNone(mem.lookup(goal, tool_other, cfg.protected_editors))
+
+        # 3) Legacy persisted app:<proc> entry with on_task=True is ignored during lookup
+        legacy_mem = GoalMemory(
+            path=None,
+            data={
+                "version": 1,
+                "goals": {
+                    "wirtschaftsinformatik lernen": {
+                        "app:customtool.exe": {
+                            "scope": "app",
+                            "on_task": True,
+                            "short_label": "Tool",
+                            "reason": "Alt",
+                            "voice_message": "",
+                            "updated_at": 1000.0,
+                        }
+                    }
+                },
+            },
+        )
+        self.assertIsNone(legacy_mem.lookup(goal, tool_other, cfg.protected_editors))
+
+        # 4) Pure games with on_task=False still cache across window titles under app:<proc>
+        val_lobby = WindowSnapshot(
+            hwnd=12,
+            pid=102,
+            process_name="Valorant.exe",
+            window_title="VALORANT - Lobby",
+            url="",
+            is_browser=False,
+            tab_count=None,
+            fingerprint=build_fingerprint("Valorant.exe", "VALORANT - Lobby", "", False),
+        )
+        val_match = WindowSnapshot(
+            hwnd=12,
+            pid=102,
+            process_name="Valorant.exe",
+            window_title="VALORANT - Bind",
+            url="",
+            is_browser=False,
+            tab_count=None,
+            fingerprint=build_fingerprint("Valorant.exe", "VALORANT - Bind", "", False),
+        )
+        stored_game = mem.remember(
+            goal,
+            val_lobby,
+            JudgeResult(False, "Valorant", "Spiel.", "Schließ Valorant.", cache_scope="app"),
+            protected_editors=cfg.protected_editors,
+        )
+        self.assertEqual(stored_game.scope, "app")
+        self.assertEqual(stored_game.key, "app:valorant.exe")
+        self.assertIsNotNone(mem.lookup(goal, val_match, cfg.protected_editors))
+
+        # 5) System prompt instructs AI to evaluate project/chat titles strictly in IDEs/AI tools
+        self.assertIn("Antigravity", ai_judge._SYSTEM_PROMPT)
+        self.assertIn("on_task: false", ai_judge._SYSTEM_PROMPT)
+        self.assertIn("NIEMALS bei on_task: true", ai_judge._SYSTEM_PROMPT)
+
 
 if __name__ == "__main__":
     unittest.main()

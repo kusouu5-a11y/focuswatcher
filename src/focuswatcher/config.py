@@ -43,6 +43,9 @@ DEFAULT_ALLOWED_APPS: list[str] = [
 
 DEFAULT_PROTECTED_EDITORS: list[str] = [
     "Code.exe",
+    "Antigravity.exe",
+    "Cursor.exe",
+    "Windsurf.exe",
     "WINWORD.EXE",
     "EXCEL.EXE",
     "POWERPNT.EXE",

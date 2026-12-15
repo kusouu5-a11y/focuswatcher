@@ -568,7 +568,7 @@ class MainWindow(QMainWindow):
         ai_grid.addWidget(self._base_url_edit, 3, 1, 1, 2)
 
         key_hint = QLabel(
-            "Kostenloser Gemini-Key für dich & Kollegen: "
+            "Kostenloser Gemini-Key: "
             f'<a style="color:{ACCENT_EMERALD}; text-decoration:none;" '
             'href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>'
         )
