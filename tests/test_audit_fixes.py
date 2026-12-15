@@ -58,7 +58,7 @@ from focuswatcher.updater import (  # noqa: E402
     validate_trusted_https_url,
 )
 from focuswatcher.window_closer import CloseResult, close_target, send_ctrl_w  # noqa: E402
-from focuswatcher.window_inspector import WindowSnapshot, build_fingerprint, normalize_url  # noqa: E402
+from focuswatcher.window_inspector import WindowSnapshot, build_fingerprint, normalize_title, normalize_url  # noqa: E402
 
 
 class _FakeClock:
@@ -1711,6 +1711,75 @@ class AuditFixesTests(unittest.TestCase):
                 eye2.close()
                 cd2.close()
                 mon_fresh.shutdown()
+
+    def test_known_distraction_skips_yellow_debouncing_and_normalizes_title_dots(self) -> None:
+        self.assertEqual(
+            normalize_title("● Lernkarten Irrelevant Fun..."),
+            "Lernkarten Irrelevant Fun...",
+        )
+        self.assertEqual(normalize_title("(2) • FocusWatcher"), "FocusWatcher")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AppConfig(api_key="test-key", debounce_seconds=6, countdown_seconds=10)
+            cfg.save = lambda path=Path(tmp) / "cfg.json": None  # type: ignore[method-assign]
+            mem = GoalMemory(path=None)
+            seed_snap = WindowSnapshot(
+                hwnd=501,
+                pid=5001,
+                process_name="Antigravity.exe",
+                window_title="Lernkarten Irrelevant Fun...",
+                url="",
+                is_browser=False,
+                tab_count=None,
+                fingerprint=build_fingerprint("Antigravity.exe", "Lernkarten Irrelevant Fun...", "", False),
+            )
+            mem.remember(
+                "Wirtschaftsinformatik lernen",
+                seed_snap,
+                JudgeResult(False, "Fremdes Projekt", "Passt nicht.", "Schließ das Fenster."),
+                protected_editors=cfg.protected_editors,
+            )
+
+            ai_calls: list[str] = []
+            clock = _FakeClock()
+
+            def fake_eval(_c, _g, snap: WindowSnapshot) -> JudgeResult:
+                ai_calls.append(snap.fingerprint)
+                return JudgeResult(False, "Fremdes Projekt", "Passt nicht.", "Schließ das Fenster.")
+
+            mon = FocusMonitor(
+                cfg,
+                tts_engine=_DummyTTS(),  # type: ignore[arg-type]
+                evaluator=fake_eval,
+                closer=lambda _s, _p: CloseResult("minimized", "ok"),
+                goal_memory=mem,
+                session_history=SessionHistory(path=None),
+                clock=clock,
+            )
+            self.assertTrue(mon.start_session("Wirtschaftsinformatik lernen"))
+            mon._timer.stop()
+
+            dotted_snap = WindowSnapshot(
+                hwnd=501,
+                pid=5001,
+                process_name="Antigravity.exe",
+                window_title="● Lernkarten Irrelevant Fun...",
+                url="",
+                is_browser=False,
+                tab_count=None,
+                fingerprint=build_fingerprint(
+                    "Antigravity.exe", "● Lernkarten Irrelevant Fun...", "", False
+                ),
+            )
+            mon.step_with_snapshot(dotted_snap)
+            self.assertEqual(mon.state, "FOCUSED")
+            self.assertEqual(ai_calls, [])
+
+            clock.advance(1.1)
+            mon.step_with_snapshot(dotted_snap)
+            self.assertEqual(mon.state, "WARNING")
+            self.assertEqual(ai_calls, [])
+            mon.shutdown()
 
 
 if __name__ == "__main__":

@@ -33,7 +33,7 @@ _ADDRESS_BAR_NAMES: tuple[str, ...] = (
     "url",
 )
 
-_LEADING_COUNT_RE = re.compile(r"^\s*(?:\(\d+\)|\[\d+\])\s*")
+_LEADING_COUNT_RE = re.compile(r"^\s*(?:(?:\(\d+\)|\[\d+\]|[●•▪◦*])\s*)+")
 _URL_LIKE_RE = re.compile(r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/.*)?$", re.IGNORECASE)
 
 _SAFE_QUERY_PARAMS: tuple[str, ...] = ("v", "list", "q", "search_query", "id", "p", "article")

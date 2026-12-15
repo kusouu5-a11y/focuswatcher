@@ -17,6 +17,15 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.6.4",
+        date="2026-12-15",
+        title="Schnellere Warnung aus dem KI-Gedächtnis",
+        changes=(
+            "Bereits gemerkte Ablenkungen lösen jetzt nach 1 Sekunde direkt Alarm aus, ohne erneut den gelben Ladekreis anzuzeigen.",
+            "Fehler behoben.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.6.3",
         date="2026-12-15",
         title="Free-Key Standardmodell & Option",

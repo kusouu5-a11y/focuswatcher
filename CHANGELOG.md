@@ -2,6 +2,10 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.6.4 (2026-12-15) – Schnellere Warnung aus dem KI-Gedächtnis
+- Bereits gemerkte Ablenkungen lösen jetzt nach 1 Sekunde direkt Alarm aus, ohne erneut den gelben Ladekreis anzuzeigen.
+- Fehler behoben.
+
 ## v1.6.3 (2026-12-15) – Free-Key Standardmodell & Option
 - Neues Standardmodell „gemini-3.5-flash-lite“ für neue Nutzer (bestehende Einstellungen bleiben unverändert).
 - Option „Bestes Modell für Free-Key“ in den Einstellungen hinzugefügt.

@@ -35,6 +35,7 @@ _SCOPE_LABELS: dict[str, str] = {
 
 _AI_BACKOFF_BASE_SECONDS = 5.0
 _AI_BACKOFF_MAX_SECONDS = 60.0
+KNOWN_DISTRACTION_GRACE_SECONDS = 1.0
 _SECRET_GOAL_RE = re.compile(
     r"\b(?:nichts|nix|schlafen|pennen|prokrastinieren|gammeln|chillen|focuswatcher|zocken)\b"
 )
@@ -642,8 +643,9 @@ class FocusMonitor(QObject):
             if match.result.on_task:
                 self._set_state("FOCUSED", f"Gemerkt ({scope_label}): {match.result.short_label}")
                 return
-            if now - self._candidate_since < self.config.debounce_seconds:
-                self._set_state("DEBOUNCING", f"Gemerkt ({scope_label}) – Puffer ({snapshot.process_name})...")
+            known_grace = min(KNOWN_DISTRACTION_GRACE_SECONDS, float(self.config.debounce_seconds))
+            if now - self._candidate_since < known_grace:
+                self._set_state("FOCUSED", f"Gemerkt ({scope_label}): {match.result.short_label}")
                 return
             self.log_entry.emit(
                 "warn",
