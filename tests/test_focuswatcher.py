@@ -606,11 +606,12 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.6.4")
+        self.assertEqual(APP_VERSION, "1.6.5")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.6.4")
+        self.assertEqual(versions[0], "1.6.5")
+        self.assertIn("1.6.4", versions)
         self.assertIn("1.6.3", versions)
         self.assertIn("1.6.2", versions)
         self.assertIn("1.6.1", versions)

@@ -2,6 +2,9 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.6.5 (2026-12-15) – Fehlerbehebung
+- Fehler behoben.
+
 ## v1.6.4 (2026-12-15) – Schnellere Warnung aus dem KI-Gedächtnis
 - Bereits gemerkte Ablenkungen lösen jetzt nach 1 Sekunde direkt Alarm aus, ohne erneut den gelben Ladekreis anzuzeigen.
 - Fehler behoben.

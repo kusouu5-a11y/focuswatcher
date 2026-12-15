@@ -35,6 +35,7 @@ from focuswatcher.ai_judge import (  # noqa: E402
 )
 from focuswatcher.config import AppConfig, protect_api_key, unprotect_api_key  # noqa: E402
 from focuswatcher.goal_memory import GoalMemory  # noqa: E402
+from focuswatcher.main import create_single_instance_server, notify_existing_instance  # noqa: E402
 from focuswatcher.monitor import FocusMonitor, is_secret_goal  # noqa: E402
 from focuswatcher.session_history import SessionHistory  # noqa: E402
 from focuswatcher.ui.countdown_overlay import CountdownOverlay  # noqa: E402
@@ -1779,6 +1780,59 @@ class AuditFixesTests(unittest.TestCase):
             mon.step_with_snapshot(dotted_snap)
             self.assertEqual(mon.state, "WARNING")
             self.assertEqual(ai_calls, [])
+            mon.shutdown()
+
+    def test_single_instance_ipc_reopens_hidden_window_without_white_freeze(self) -> None:
+        test_name = f"FocusWatcher_Test_IPC_{os.getpid()}_{int(time.time() * 1000)}"
+        cfg = AppConfig(api_key="test-key")
+        mon = FocusMonitor(
+            cfg,
+            tts_engine=_DummyTTS(),  # type: ignore[arg-type]
+            goal_memory=GoalMemory(path=None),
+            session_history=SessionHistory(path=None),
+        )
+        eye = EyeOverlayWindow()
+        cd = CountdownOverlay()
+        win = MainWindow(
+            cfg,
+            mon,
+            eye,
+            cd,
+            show_eye=False,
+            check_updates_on_start=False,
+        )
+        srv = create_single_instance_server(win.bring_to_front, server_name=test_name, parent=win)
+        self.assertIsNotNone(srv)
+        try:
+            win.show()
+            QApplication.processEvents()
+            win.hide()
+            QApplication.processEvents()
+            self.assertTrue(win.isHidden())
+
+            self.assertTrue(notify_existing_instance(server_name=test_name))
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and not win.isVisible():
+                QApplication.processEvents()
+                time.sleep(0.01)
+
+            self.assertTrue(win.isVisible())
+            self.assertFalse(win.isHidden())
+
+            # Closing again hides cleanly (tray active -> hidden, never stuck open)
+            with patch.object(win._tray, "isVisible", return_value=True), patch.object(
+                win._tray, "showMessage"
+            ):
+                win.close()
+            QApplication.processEvents()
+            self.assertTrue(win.isHidden())
+        finally:
+            if srv is not None:
+                srv.close()
+            win._quitting = True
+            win.close()
+            eye.close()
+            cd.close()
             mon.shutdown()
 
 

@@ -17,6 +17,14 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.6.5",
+        date="2026-12-15",
+        title="Fehlerbehebung",
+        changes=(
+            "Fehler behoben.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.6.4",
         date="2026-12-15",
         title="Schnellere Warnung aus dem KI-Gedächtnis",

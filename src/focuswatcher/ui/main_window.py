@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import inspect
 import os
 import sys
 import tempfile
 import webbrowser
+from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -98,6 +100,10 @@ _STATE_BADGES: dict[str, tuple[str, str, str, str]] = {
     "PAUSED": ("Pausiert", BG_ELEVATED, BORDER_HAIRLINE, SLATE_MOSS),
     "ERROR": ("KI-Fehler", DANGER_SURFACE, DANGER_BORDER, "#FB923C"),
 }
+
+WM_FOCUSWATCHER_SHOW = 0x8000 + 0x417
+_WM_SHOWWINDOW = 0x0018
+_SW_HIDE = 0
 
 
 class _ConnectionTestThread(QThread):
@@ -1576,15 +1582,49 @@ class MainWindow(QMainWindow):
             self.bring_to_front()
 
     def bring_to_front(self) -> None:
-        """Show and activate the main window."""
+        """Show, restore, repaint, and activate the main window cleanly inside Qt."""
+        if self.isMinimized():
+            self.setWindowState((self.windowState() & ~Qt.WindowMinimized) | Qt.WindowActive)
+        self.show()
         self.showNormal()
         self.raise_()
         self.activateWindow()
+        self.repaint()
+        if sys.platform == "win32":
+            try:
+                hwnd = int(self.winId())
+                if hwnd:
+                    ctypes.windll.user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+
+    def nativeEvent(self, eventType, message):  # noqa: N802, N803
+        if sys.platform == "win32" and bytes(eventType) in (
+            b"windows_generic_MSG",
+            b"windows_dispatcher_MSG",
+        ):
+            try:
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == WM_FOCUSWATCHER_SHOW:
+                    QTimer.singleShot(0, self.bring_to_front)
+                    return True, 0
+                if msg.message == _WM_SHOWWINDOW and int(msg.wParam) == 1 and self.isHidden():
+                    QTimer.singleShot(0, self.bring_to_front)
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         if not self._quitting and self._tray.isVisible():
             event.ignore()
             self.hide()
+            if sys.platform == "win32":
+                try:
+                    hwnd = int(self.winId())
+                    if hwnd and ctypes.windll.user32.IsWindowVisible(hwnd):
+                        ctypes.windll.user32.ShowWindow(hwnd, _SW_HIDE)
+                except Exception:
+                    pass
             self._tray.showMessage(
                 APP_NAME,
                 "FocusWatcher läuft weiter im Hintergrund (grünes Auge oben in der Mitte).",

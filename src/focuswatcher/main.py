@@ -6,9 +6,11 @@ import argparse
 import ctypes
 import sys
 from pathlib import Path
+from typing import Callable
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from focuswatcher import APP_NAME, APP_VERSION
@@ -21,7 +23,7 @@ from focuswatcher.ui.changelog_dialog import ChangelogDialog
 from focuswatcher.ui.countdown_overlay import CountdownOverlay
 from focuswatcher.ui.eye_overlay import EyeOverlayWindow
 from focuswatcher.ui.history_dialog import HistoryDialog
-from focuswatcher.ui.main_window import MainWindow
+from focuswatcher.ui.main_window import MainWindow, WM_FOCUSWATCHER_SHOW
 from focuswatcher.ui.memory_dialog import GoalMemoryDialog
 from focuswatcher.ui.phone_ban_overlay import PhoneBanOverlay, paint_phone_ban_frame
 from focuswatcher.ui.resources import create_app_icon, paint_eye_badge, paint_eye_glitched, render_eye_pixmap
@@ -30,6 +32,58 @@ from focuswatcher.ui.theme import BG_CANVAS
 from focuswatcher.window_inspector import WindowSnapshot
 
 _ERROR_ALREADY_EXISTS = 183
+_IPC_SERVER_NAME = "FocusWatcher_SingleInstance_IPC"
+
+
+def create_single_instance_server(
+    on_activate: Callable[[], None],
+    server_name: str = _IPC_SERVER_NAME,
+    parent=None,
+) -> QLocalServer | None:
+    """Listen on a local IPC socket so secondary launches wake the existing Qt window cleanly."""
+    QLocalServer.removeServer(server_name)
+    server = QLocalServer(parent)
+    if not server.listen(server_name):
+        return None
+
+    def _on_new_connection() -> None:
+        while server.hasPendingConnections():
+            sock = server.nextPendingConnection()
+            if sock is None:
+                continue
+            try:
+                sock.waitForReadyRead(100)
+                sock.readAll()
+                sock.disconnectFromServer()
+            except Exception:
+                pass
+            finally:
+                sock.deleteLater()
+        QTimer.singleShot(0, on_activate)
+
+    server.newConnection.connect(_on_new_connection)
+    return server
+
+
+def notify_existing_instance(
+    server_name: str = _IPC_SERVER_NAME,
+    timeout_ms: int = 1000,
+) -> bool:
+    """Signal an already-running instance over local IPC to bring its window to front."""
+    sock = QLocalSocket()
+    try:
+        sock.connectToServer(server_name)
+        if not sock.waitForConnected(timeout_ms):
+            return False
+        sock.write(b"SHOW\n")
+        sock.flush()
+        sock.waitForBytesWritten(500)
+        sock.disconnectFromServer()
+        return True
+    except Exception:
+        return False
+    finally:
+        sock.abort()
 
 
 def _acquire_single_instance_mutex() -> int | None:
@@ -42,8 +96,10 @@ def _acquire_single_instance_mutex() -> int | None:
     return int(handle)
 
 
-def _bring_existing_instance_to_front() -> bool:
-    """Locate an already-running FocusWatcher window via Win32 FindWindowW and focus it."""
+def _bring_existing_instance_to_front(server_name: str = _IPC_SERVER_NAME) -> bool:
+    """Focus an existing FocusWatcher instance cleanly without calling SW_SHOW on a Qt-hidden HWND."""
+    if notify_existing_instance(server_name):
+        return True
     if sys.platform != "win32":
         return False
     try:
@@ -70,13 +126,13 @@ def _bring_existing_instance_to_front() -> bool:
 
         if not hwnd:
             return False
-        SW_SHOW = 5
-        SW_RESTORE = 9
-        user32.ShowWindow(hwnd, SW_SHOW)
-        if user32.IsIconic(hwnd):
-            user32.ShowWindow(hwnd, SW_RESTORE)
-        user32.SetForegroundWindow(hwnd)
-        return True
+        if user32.IsWindowVisible(hwnd):
+            SW_RESTORE = 9
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+            return True
+        return bool(user32.PostMessageW(hwnd, WM_FOCUSWATCHER_SHOW, 0, 0))
     except Exception:
         return False
 
@@ -452,8 +508,11 @@ def main(argv: list[str] | None = None) -> int:
         check_updates_on_start=True,
     )
     window.show()
+    ipc_server = create_single_instance_server(window.bring_to_front, parent=app)
 
     def _cleanup() -> None:
+        if ipc_server is not None:
+            ipc_server.close()
         monitor.shutdown()
         TTSEngine.cleanup_temp_dir()
         ctypes.windll.kernel32.CloseHandle(mutex_handle)
