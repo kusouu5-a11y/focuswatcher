@@ -2,6 +2,10 @@
 
 Alle Änderungen an **FocusWatcher** im Überblick:
 
+## v1.6.3 (2026-12-15) – Free-Key Standardmodell & Option
+- Neues Standardmodell „gemini-3.5-flash-lite“ für neue Nutzer (bestehende Einstellungen bleiben unverändert).
+- Option „Bestes Modell für Free-Key“ in den Einstellungen hinzugefügt.
+
 ## v1.6.2 (2026-12-15) – Genauere App-Erkennung & Changelog überarbeitet
 - Mehrzweck-Apps (z. B. Editoren, IDEs und KI-Chats) werden jetzt nach Programm und Fenstertitel bewertet und gemerkt.
 - Changelog gekürzt und übersichtlicher gestaltet.

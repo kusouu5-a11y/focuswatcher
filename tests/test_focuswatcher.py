@@ -95,7 +95,7 @@ class FocusWatcherTests(unittest.TestCase):
             cfg_path = Path(tmp) / "config.json"
             cfg = AppConfig()
             self.assertEqual(cfg.api_key, "")
-            self.assertEqual(cfg.model, "gemini-4-hydrogen")
+            self.assertEqual(cfg.model, "gemini-3.5-flash-lite")
             self.assertEqual(cfg.voice, "de-DE-KillianNeural")
             self.assertTrue(cfg.voice_enabled)
             self.assertEqual(cfg.voice_volume, 30)
@@ -121,7 +121,7 @@ class FocusWatcherTests(unittest.TestCase):
 
             loaded = AppConfig.load(cfg_path)
             self.assertEqual(loaded.api_key, "test-secret")
-            self.assertEqual(loaded.model, "gemini-4-hydrogen")
+            self.assertEqual(loaded.model, "gemini-3.5-flash-lite")
             self.assertFalse(loaded.voice_enabled)
             self.assertEqual(loaded.voice_volume, 45)
             self.assertEqual(loaded.voice_rate, "+25%")
@@ -149,7 +149,7 @@ class FocusWatcherTests(unittest.TestCase):
                 encoding="utf-8",
             )
             migrated = AppConfig.load(legacy_path)
-            self.assertEqual(migrated.model, "gemini-4-hydrogen")
+            self.assertEqual(migrated.model, "gemini-3.5-flash-lite")
             self.assertEqual(migrated.voice, "de-DE-KillianNeural")
             self.assertEqual(migrated.countdown_seconds, 10)
             self.assertEqual(migrated.eye_x, -1)
@@ -184,12 +184,9 @@ class FocusWatcherTests(unittest.TestCase):
 
         def _mock_gemini_handler(request: httpx.Request) -> httpx.Response:
             self.assertIn("x-goog-api-key", request.headers)
-            self.assertIn("gemini-4-hydrogen:generateContent", str(request.url))
+            self.assertIn("gemini-3.5-flash-lite:generateContent", str(request.url))
             req_body = json.loads(request.content.decode("utf-8"))
-            self.assertEqual(
-                req_body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
-                "low",
-            )
+            self.assertNotIn("thinkingConfig", req_body["generationConfig"])
             payload = {
                 "candidates": [
                     {
@@ -216,6 +213,45 @@ class FocusWatcherTests(unittest.TestCase):
         res = evaluate_window(AppConfig(provider="gemini", api_key="key-123"), "Mathe lernen", snap, client=client)
         self.assertFalse(res.on_task)
         self.assertEqual(res.short_label, "YouTube-Unterhaltung")
+
+        def _mock_hydrogen_handler(request: httpx.Request) -> httpx.Response:
+            self.assertIn("gemini-4-hydrogen:generateContent", str(request.url))
+            req_body = json.loads(request.content.decode("utf-8"))
+            self.assertEqual(
+                req_body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+                "low",
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "on_task": False,
+                                                "short_label": "YouTube-Unterhaltung",
+                                                "reason": "Ablenkendes Video.",
+                                                "voice_message": "Bitte hör auf.",
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        res_h = evaluate_window(
+            AppConfig(provider="gemini", api_key="key-123", model="gemini-4-hydrogen"),
+            "Mathe lernen",
+            snap,
+            client=httpx.Client(transport=httpx.MockTransport(_mock_hydrogen_handler)),
+        )
+        self.assertFalse(res_h.on_task)
 
         def _mock_openai_handler(request: httpx.Request) -> httpx.Response:
             self.assertEqual(request.headers.get("Authorization"), "Bearer key-oai")
@@ -570,11 +606,12 @@ class FocusWatcherTests(unittest.TestCase):
                 extract_update_zip(bad_zip, tmp_path / "out_bad")
 
     def test_version_and_changelog_entries(self) -> None:
-        self.assertEqual(APP_VERSION, "1.6.2")
+        self.assertEqual(APP_VERSION, "1.6.3")
         self.assertEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["PAUSED"])
         self.assertNotEqual(EYE_STATE_COLORS["IDLE"], EYE_STATE_COLORS["FOCUSED"])
         versions = [entry.version for entry in CHANGELOG_ENTRIES]
-        self.assertEqual(versions[0], "1.6.2")
+        self.assertEqual(versions[0], "1.6.3")
+        self.assertIn("1.6.2", versions)
         self.assertIn("1.6.1", versions)
         self.assertIn("1.6.0", versions)
         self.assertIn("1.5.0", versions)
@@ -720,9 +757,9 @@ class FocusWatcherTests(unittest.TestCase):
         )
 
         def _mock_proof_ok(request: httpx.Request) -> httpx.Response:
-            self.assertIn("gemini-4-hydrogen:generateContent", str(request.url))
+            self.assertIn("gemini-3.5-flash-lite:generateContent", str(request.url))
             body = json.loads(request.content.decode("utf-8"))
-            self.assertEqual(body["generationConfig"]["thinkingConfig"]["thinkingLevel"], "low")
+            self.assertNotIn("thinkingConfig", body["generationConfig"])
             parts = body["contents"][0]["parts"]
             self.assertEqual(parts[1]["inline_data"]["mime_type"], "image/jpeg")
             return httpx.Response(

@@ -17,6 +17,15 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.6.3",
+        date="2026-12-15",
+        title="Free-Key Standardmodell & Option",
+        changes=(
+            "Neues Standardmodell „gemini-3.5-flash-lite“ für neue Nutzer (bestehende Einstellungen bleiben unverändert).",
+            "Option „Bestes Modell für Free-Key“ in den Einstellungen hinzugefügt.",
+        ),
+    ),
+    ChangelogEntry(
         version="1.6.2",
         date="2026-12-15",
         title="Genauere App-Erkennung & Changelog überarbeitet",

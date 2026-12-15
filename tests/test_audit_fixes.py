@@ -1617,6 +1617,101 @@ class AuditFixesTests(unittest.TestCase):
         self.assertIn("on_task: false", ai_judge._SYSTEM_PROMPT)
         self.assertIn("NIEMALS bei on_task: true", ai_judge._SYSTEM_PROMPT)
 
+    def test_new_user_default_free_model_checkbox_and_existing_user_preserved(self) -> None:
+        # Brand-new user gets gemini-3.5-flash-lite
+        fresh_cfg = AppConfig()
+        self.assertEqual(fresh_cfg.model, "gemini-3.5-flash-lite")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Existing v5 user keeping gemini-4-hydrogen is preserved untouched on load
+            existing_path = Path(tmp) / "existing_v5.json"
+            existing_path.write_text(
+                json.dumps(
+                    {
+                        "config_version": 5,
+                        "provider": "gemini",
+                        "model": "gemini-4-hydrogen",
+                        "api_key": "existing-key",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            existing_cfg = AppConfig.load(existing_path)
+            self.assertEqual(existing_cfg.model, "gemini-4-hydrogen")
+
+            # MainWindow with existing gemini-4-hydrogen -> checkbox unchecked, custom model editable
+            mon_existing = FocusMonitor(
+                existing_cfg,
+                tts_engine=_DummyTTS(),  # type: ignore[arg-type]
+                goal_memory=GoalMemory(path=None),
+                session_history=SessionHistory(path=None),
+            )
+            eye1 = EyeOverlayWindow()
+            cd1 = CountdownOverlay()
+            win1 = MainWindow(
+                existing_cfg,
+                mon_existing,
+                eye1,
+                cd1,
+                show_eye=False,
+                check_updates_on_start=False,
+            )
+            try:
+                win1.switch_tab(1)
+                self.assertFalse(win1._best_free_model_check.isChecked())
+                self.assertTrue(win1._model_edit.isEnabled())
+                self.assertEqual(win1._model_edit.text(), "gemini-4-hydrogen")
+
+                # Checking Best-Free switches to gemini-3.5-flash-lite and locks field
+                win1._best_free_model_check.setChecked(True)
+                self.assertEqual(win1._model_edit.text(), "gemini-3.5-flash-lite")
+                self.assertFalse(win1._model_edit.isEnabled())
+                self.assertEqual(win1._collect_config_from_form().model, "gemini-3.5-flash-lite")
+
+                # Unchecking restores previous custom model and unlocks field
+                win1._best_free_model_check.setChecked(False)
+                self.assertTrue(win1._model_edit.isEnabled())
+                self.assertEqual(win1._model_edit.text(), "gemini-4-hydrogen")
+
+                # Switching to OpenAI-compatible hides Free-Key checkbox and enables field
+                win1._best_free_model_check.setChecked(True)
+                win1._provider_combo.setCurrentIndex(1)
+                self.assertFalse(win1._best_free_model_check.isVisibleTo(win1))
+                self.assertTrue(win1._model_edit.isEnabled())
+            finally:
+                win1.close()
+                eye1.close()
+                cd1.close()
+                mon_existing.shutdown()
+
+            # MainWindow for fresh user -> checkbox checked and model edit disabled
+            mon_fresh = FocusMonitor(
+                fresh_cfg,
+                tts_engine=_DummyTTS(),  # type: ignore[arg-type]
+                goal_memory=GoalMemory(path=None),
+                session_history=SessionHistory(path=None),
+            )
+            eye2 = EyeOverlayWindow()
+            cd2 = CountdownOverlay()
+            win2 = MainWindow(
+                fresh_cfg,
+                mon_fresh,
+                eye2,
+                cd2,
+                show_eye=False,
+                check_updates_on_start=False,
+            )
+            try:
+                win2.switch_tab(1)
+                self.assertTrue(win2._best_free_model_check.isChecked())
+                self.assertFalse(win2._model_edit.isEnabled())
+                self.assertEqual(win2._model_edit.text(), "gemini-3.5-flash-lite")
+            finally:
+                win2.close()
+                eye2.close()
+                cd2.close()
+                mon_fresh.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
 """FocusWatcher desktop application package."""
 
 APP_NAME = "FocusWatcher"
-APP_VERSION = "1.6.2"
+APP_VERSION = "1.6.3"

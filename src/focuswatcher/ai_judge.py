@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import httpx
 
-from focuswatcher.config import AppConfig
+from focuswatcher.config import AppConfig, DEFAULT_GEMINI_MODEL
 from focuswatcher.window_inspector import WindowSnapshot
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE | re.MULTILINE)
@@ -242,7 +242,7 @@ def _call_gemini(
     system_prompt: str = _SYSTEM_PROMPT,
     jpeg_bytes: bytes | None = None,
 ) -> str:
-    model = (config.model or "gemini-4-hydrogen").strip()
+    model = (config.model or DEFAULT_GEMINI_MODEL).strip()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     generation_config: dict[str, object] = {
         "responseMimeType": "application/json",

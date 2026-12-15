@@ -14,6 +14,8 @@ from typing import Optional
 
 GITHUB_REPO = "kusouu5-a11y/focuswatcher"
 CURRENT_CONFIG_VERSION = 5
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+BEST_FREE_KEY_MODEL = "gemini-3.5-flash-lite"
 
 _DPAPI_PREFIX = "dpapi:"
 _CRYPTPROTECT_UI_FORBIDDEN = 0x01
@@ -215,7 +217,7 @@ class AppConfig:
 
     provider: str = "gemini"
     api_key: str = ""
-    model: str = "gemini-4-hydrogen"
+    model: str = DEFAULT_GEMINI_MODEL
     base_url: str = "https://api.openai.com/v1"
     voice: str = "de-DE-KillianNeural"
     voice_enabled: bool = True

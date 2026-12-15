@@ -43,7 +43,13 @@ from PySide6.QtWidgets import (
 
 from focuswatcher import APP_NAME, APP_VERSION
 from focuswatcher.ai_judge import test_connection
-from focuswatcher.config import GERMAN_VOICES, GITHUB_REPO, AppConfig
+from focuswatcher.config import (
+    BEST_FREE_KEY_MODEL,
+    DEFAULT_GEMINI_MODEL,
+    GERMAN_VOICES,
+    GITHUB_REPO,
+    AppConfig,
+)
 from focuswatcher.monitor import FocusMonitor
 from focuswatcher.screenshot import capture_window_jpeg
 from focuswatcher.updater import (
@@ -188,6 +194,12 @@ class MainWindow(QMainWindow):
         self._pending_update_payload: Optional[str] = None
         self._active_target_minutes: int = 0
         self._save_feedback_seq: int = 0
+        self._previous_custom_model: str = (
+            config.model.strip()
+            if config.provider != "openai_compatible"
+            and config.model.strip() != BEST_FREE_KEY_MODEL
+            else ""
+        )
 
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
         self.setMinimumSize(720, 680)
@@ -540,7 +552,7 @@ class MainWindow(QMainWindow):
 
         ai_grid.addWidget(self._field_label("KI-Anbieter"), 0, 0)
         self._provider_combo = QComboBox()
-        self._provider_combo.addItem("Google Gemini (Empfohlen · Gemini 4 Hydrogen)", "gemini")
+        self._provider_combo.addItem("Google Gemini (Empfohlen · Gemini 3.5 Flash-Lite)", "gemini")
         self._provider_combo.addItem("OpenAI-kompatibel (OpenAI / Groq / OpenRouter)", "openai_compatible")
         idx = 0 if self.config.provider != "openai_compatible" else 1
         self._provider_combo.setCurrentIndex(idx)
@@ -562,10 +574,19 @@ class MainWindow(QMainWindow):
         self._model_edit = QLineEdit(self.config.model)
         ai_grid.addWidget(self._model_edit, 2, 1, 1, 2)
 
+        self._best_free_model_check = QCheckBox(
+            f"Bestes Modell für Free-Key ({BEST_FREE_KEY_MODEL})"
+        )
+        self._best_free_model_check.setToolTip(
+            "Nutzt automatisch das empfohlene Modell für kostenlose Gemini API-Keys"
+        )
+        self._best_free_model_check.toggled.connect(self._on_best_free_model_toggled)
+        ai_grid.addWidget(self._best_free_model_check, 3, 1, 1, 2)
+
         self._base_url_lbl = self._field_label("Base-URL")
         self._base_url_edit = QLineEdit(self.config.base_url)
-        ai_grid.addWidget(self._base_url_lbl, 3, 0)
-        ai_grid.addWidget(self._base_url_edit, 3, 1, 1, 2)
+        ai_grid.addWidget(self._base_url_lbl, 4, 0)
+        ai_grid.addWidget(self._base_url_edit, 4, 1, 1, 2)
 
         key_hint = QLabel(
             "Kostenloser Gemini-Key: "
@@ -574,16 +595,16 @@ class MainWindow(QMainWindow):
         )
         key_hint.setOpenExternalLinks(True)
         key_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12.5px;")
-        ai_grid.addWidget(key_hint, 4, 1)
+        ai_grid.addWidget(key_hint, 5, 1)
 
         self._test_ai_btn = QPushButton("KI-Verbindung testen")
         self._test_ai_btn.clicked.connect(self._on_test_ai)
-        ai_grid.addWidget(self._test_ai_btn, 4, 2)
+        ai_grid.addWidget(self._test_ai_btn, 5, 2)
 
         self._test_ai_status = QLabel("")
         self._test_ai_status.setWordWrap(True)
         self._test_ai_status.setStyleSheet("font-size: 12.5px;")
-        ai_grid.addWidget(self._test_ai_status, 5, 1, 1, 2)
+        ai_grid.addWidget(self._test_ai_status, 6, 1, 1, 2)
         layout.addLayout(ai_grid)
 
         layout.addWidget(self._make_hairline())
@@ -898,15 +919,44 @@ class MainWindow(QMainWindow):
         self.countdown_overlay.proof_requested.connect(self._on_proof_requested)
         self.countdown_overlay.close_now_clicked.connect(self.monitor.close_current_warning_now)
 
+    def _sync_best_free_model_ui(self) -> None:
+        is_openai = self._provider_combo.currentData() == "openai_compatible"
+        self._best_free_model_check.setVisible(not is_openai)
+        is_best_free = (not is_openai) and (self._model_edit.text().strip() == BEST_FREE_KEY_MODEL)
+        self._best_free_model_check.blockSignals(True)
+        self._best_free_model_check.setChecked(is_best_free)
+        self._best_free_model_check.blockSignals(False)
+        self._model_edit.setEnabled(is_openai or not is_best_free)
+
+    def _on_best_free_model_toggled(self, checked: bool) -> None:
+        if self._provider_combo.currentData() == "openai_compatible":
+            return
+        if checked:
+            current = self._model_edit.text().strip()
+            if current and current != BEST_FREE_KEY_MODEL:
+                self._previous_custom_model = current
+            self._model_edit.setText(BEST_FREE_KEY_MODEL)
+            self._model_edit.setEnabled(False)
+        else:
+            self._model_edit.setEnabled(True)
+            if self._previous_custom_model and self._previous_custom_model != BEST_FREE_KEY_MODEL:
+                self._model_edit.setText(self._previous_custom_model)
+
     def _on_provider_changed(self) -> None:
         is_openai = self._provider_combo.currentData() == "openai_compatible"
         self._base_url_lbl.setVisible(is_openai)
         self._base_url_edit.setVisible(is_openai)
         current_model = self._model_edit.text().strip()
         if not is_openai and current_model in ("gpt-4o-mini", "gemini-2.5-flash", ""):
-            self._model_edit.setText("gemini-4-hydrogen")
-        elif is_openai and current_model in ("gemini-4-hydrogen", "gemini-2.5-flash", ""):
+            self._model_edit.setText(DEFAULT_GEMINI_MODEL)
+        elif is_openai and current_model in (
+            DEFAULT_GEMINI_MODEL,
+            "gemini-4-hydrogen",
+            "gemini-2.5-flash",
+            "",
+        ):
             self._model_edit.setText("gpt-4o-mini")
+        self._sync_best_free_model_ui()
 
     def _on_toggle_key_visibility(self, checked: bool) -> None:
         self._api_key_edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
@@ -924,7 +974,9 @@ class MainWindow(QMainWindow):
         self._phone_minutes_spin.setEnabled(enabled)
 
     def _format_model_subtitle(self) -> str:
-        model = (self.config.model or "").strip() or "gemini-4-hydrogen"
+        model = (self.config.model or "").strip() or DEFAULT_GEMINI_MODEL
+        if self.config.provider == "gemini" and model == "gemini-3.5-flash-lite":
+            return "KI-Fokus-Assistent · Gemini 3.5 Flash-Lite"
         if self.config.provider == "gemini" and model == "gemini-4-hydrogen":
             return "KI-Fokus-Assistent · Gemini 4 Hydrogen"
         return f"KI-Fokus-Assistent · {model}"
@@ -1033,10 +1085,16 @@ class MainWindow(QMainWindow):
     def _collect_config_from_form(self) -> AppConfig:
         allowed = [line.strip() for line in self._allowed_edit.toPlainText().splitlines() if line.strip()]
         protected = [line.strip() for line in self._protected_edit.toPlainText().splitlines() if line.strip()]
+        provider = str(self._provider_combo.currentData())
+        model = (
+            BEST_FREE_KEY_MODEL
+            if (provider == "gemini" and self._best_free_model_check.isChecked())
+            else (self._model_edit.text().strip() or DEFAULT_GEMINI_MODEL)
+        )
         return AppConfig(
-            provider=str(self._provider_combo.currentData()),
+            provider=provider,
             api_key=self._api_key_edit.text().strip(),
-            model=self._model_edit.text().strip() or "gemini-4-hydrogen",
+            model=model,
             base_url=self._base_url_edit.text().strip() or "https://api.openai.com/v1",
             voice=str(self._voice_combo.currentData()),
             voice_enabled=self._voice_enabled_check.isChecked(),
@@ -1063,6 +1121,13 @@ class MainWindow(QMainWindow):
         self._on_provider_changed()
         self._api_key_edit.setText(cfg.api_key)
         self._model_edit.setText(cfg.model)
+        self._previous_custom_model = (
+            cfg.model.strip()
+            if cfg.provider != "openai_compatible"
+            and cfg.model.strip() != BEST_FREE_KEY_MODEL
+            else ""
+        )
+        self._sync_best_free_model_ui()
         self._base_url_edit.setText(cfg.base_url)
         self._voice_enabled_check.setChecked(cfg.voice_enabled)
         self._on_voice_enabled_toggled(cfg.voice_enabled)
